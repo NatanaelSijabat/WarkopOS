@@ -1,0 +1,144 @@
+'use client';
+
+import { useCallback, useEffect, useState } from 'react';
+import { api, dateTime, post, type AdminTable } from '@/lib/api';
+import { EmptyState, ErrorBox, Loading, Notice, PageHeader, StatusBadge, useNotice } from '@/components/ui';
+
+export default function AdminTablesPage() {
+  const [tables, setTables] = useState<AdminTable[]>([]);
+  const [number, setNumber] = useState('');
+  const [displayName, setDisplayName] = useState('');
+  const [newToken, setNewToken] = useState<{ table: string; token: string } | null>(null);
+  const [error, setError] = useState<unknown>(null);
+  const [loading, setLoading] = useState(true);
+  const notice = useNotice();
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const data = await api<{ tables: AdminTable[] }>('/owner/tables');
+      setTables(data.tables);
+      setError(null);
+    } catch (cause) {
+      setError(cause);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  async function create(e: React.FormEvent) {
+    e.preventDefault();
+    try {
+      const data = await post<{ table: AdminTable; publicToken: string }>('/owner/tables', {
+        tableNumber: number,
+        displayName,
+      });
+      setNewToken({ table: data.table.displayName, token: data.publicToken });
+      setNumber('');
+      setDisplayName('');
+      notice.ok('Meja dibuat. Simpan tautan QR sekarang.');
+      await load();
+    } catch (cause) {
+      notice.fail(cause);
+    }
+  }
+
+  async function rotate(id: string) {
+    try {
+      const data = await post<{ publicToken: string }>(`/owner/tables/${id}/rotate-token`, {});
+      const table = tables.find((item) => item.id === id);
+      setNewToken({ table: table?.displayName ?? 'Meja', token: data.publicToken });
+      notice.ok('Token QR diperbarui');
+      await load();
+    } catch (cause) {
+      notice.fail(cause);
+    }
+  }
+
+  async function revoke(id: string) {
+    try {
+      await post(`/owner/tables/${id}/revoke-token`, {});
+      notice.ok('Token QR dinonaktifkan');
+      await load();
+    } catch (cause) {
+      notice.fail(cause);
+    }
+  }
+
+  if (error) return <ErrorBox error={error} onRetry={() => void load()} />;
+  if (loading) return <Loading label="Memuat meja…" />;
+
+  return (
+    <>
+      <PageHeader title="QR Meja" subtitle="Kelola meja dan token QR publik. Token hanya ditampilkan sekali." />
+      {newToken && (
+        <div className="card mb-5 border-emerald-200 bg-emerald-50/60 p-5">
+          <p className="text-sm font-bold">Tautan QR untuk {newToken.table}</p>
+          <div className="mt-2 flex flex-wrap gap-2">
+            <code className="min-w-0 flex-1 break-all rounded-lg bg-white p-2 text-xs ring-1 ring-emerald-200">
+              {typeof window !== 'undefined' ? `${window.location.origin}/t/${newToken.token}` : newToken.token}
+            </code>
+            <button
+              className="btn-secondary !py-1.5 !text-xs"
+              onClick={() => {
+                void navigator.clipboard?.writeText(`${window.location.origin}/t/${newToken.token}`);
+                notice.ok('Tautan disalin');
+              }}
+            >
+              Salin
+            </button>
+          </div>
+          <p className="mt-2 text-xs text-emerald-800">Simpan tautan ini sekarang; token tidak dapat dilihat lagi setelah ditutup.</p>
+        </div>
+      )}
+      <div className="grid gap-6 lg:grid-cols-[1fr_300px]">
+        <div className="card overflow-hidden">
+          {tables.length === 0 ? (
+            <EmptyState title="Belum ada meja" hint="Tambahkan meja melalui form di samping." />
+          ) : (
+            <table className="w-full text-left text-sm">
+              <thead className="bg-slate-50 text-xs uppercase text-muted">
+                <tr><th className="p-3">Meja</th><th className="p-3">Status</th><th className="p-3">QR</th><th className="p-3">Aksi</th></tr>
+              </thead>
+              <tbody>
+                {tables.map((table) => (
+                  <tr key={table.id} className="table-row">
+                    <td className="p-3">
+                      <p className="font-semibold">{table.displayName}</p>
+                      <p className="text-xs text-muted">No. {table.tableNumber} · {dateTime(table.createdAt)}</p>
+                    </td>
+                    <td className="p-3"><StatusBadge status={table.status} /></td>
+                    <td className="p-3">{table.tokenActive ? <span className="text-emerald-700">Aktif</span> : <span className="text-rose-600">Dicabut</span>}</td>
+                    <td className="p-3">
+                      <div className="flex flex-wrap gap-1">
+                        <button className="btn-secondary !px-2 !py-1 !text-[11px]" onClick={() => void rotate(table.id)}>Putar token</button>
+                        <button className="btn-ghost !px-2 !py-1 !text-[11px] text-rose-600" onClick={() => void revoke(table.id)}>Cabut</button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
+        <form className="card h-fit space-y-3 p-5" onSubmit={create}>
+          <h2 className="font-bold">Tambah meja</h2>
+          <div>
+            <label className="label">Nomor meja</label>
+            <input className="input" value={number} onChange={(e) => setNumber(e.target.value)} placeholder="06" required />
+          </div>
+          <div>
+            <label className="label">Nama tampilan</label>
+            <input className="input" value={displayName} onChange={(e) => setDisplayName(e.target.value)} placeholder="Meja 06" required />
+          </div>
+          <button className="btn-primary w-full !py-2 !text-xs">Buat & tampilkan QR</button>
+        </form>
+      </div>
+      <Notice notice={notice.notice} />
+    </>
+  );
+}

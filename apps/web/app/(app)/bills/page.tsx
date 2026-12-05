@@ -1,0 +1,349 @@
+'use client';
+
+import { useCallback, useEffect, useState } from 'react';
+import {
+  api,
+  dateTime,
+  newIdempotencyKey,
+  post,
+  rupiah,
+  type Bill,
+  type Shift,
+} from '@/lib/api';
+import { EmptyState, ErrorBox, Loading, Notice, PageHeader, StatusBadge, useNotice } from '@/components/ui';
+
+interface BillSummary {
+  sessionId: string;
+  table: string;
+  total: number;
+  paid: number;
+  balance: number;
+  openedAt: string;
+}
+interface QrisInfo {
+  merchantName: string;
+  staticPayload: string;
+  instructions: string;
+}
+
+export default function BillsPage() {
+  const [bills, setBills] = useState<BillSummary[]>([]);
+  const [bill, setBill] = useState<Bill | null>(null);
+  const [shift, setShift] = useState<Shift | null>(null);
+  const [qris, setQris] = useState<QrisInfo | null>(null);
+  const [tendered, setTendered] = useState('');
+  const [openingCash, setOpeningCash] = useState('0');
+  const [closingCash, setClosingCash] = useState('0');
+  const [closeNotes, setCloseNotes] = useState('');
+  const [closeResult, setCloseResult] = useState<Record<string, unknown> | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+  const notice = useNotice();
+
+  const load = useCallback(async () => {
+    try {
+      const [billData, shiftData, qrisData] = await Promise.all([
+        api<{ bills: BillSummary[] }>('/cashier/bills'),
+        api<{ shift: Shift | null }>('/cashier/shifts/current'),
+        api<QrisInfo>('/cashier/qris'),
+      ]);
+      setBills(billData.bills);
+      setShift(shiftData.shift);
+      setQris(qrisData);
+      setError(null);
+      const requested = new URLSearchParams(window.location.search).get('session');
+      const target = requested ?? billData.bills.find((item) => item.balance > 0)?.sessionId ?? billData.bills[0]?.sessionId;
+      if (target) {
+        const detail = await api<{ bill: Bill }>(`/cashier/bills/${target}`);
+        setBill(detail.bill);
+      } else {
+        setBill(null);
+      }
+    } catch (cause) {
+      setError(cause);
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  async function selectBill(sessionId: string) {
+    try {
+      const data = await api<{ bill: Bill }>(`/cashier/bills/${sessionId}`);
+      setBill(data.bill);
+      setTendered(String(data.bill.balance));
+    } catch (cause) {
+      notice.fail(cause);
+    }
+  }
+
+  async function record(method: 'CASH' | 'QRIS_STATIC') {
+    if (!bill) return;
+    setBusy(true);
+    try {
+      const body: Record<string, unknown> = {
+        sessionId: bill.sessionId,
+        method,
+        idempotencyKey: newIdempotencyKey('pay'),
+      };
+      if (method === 'CASH') body.amountTendered = Number(tendered);
+      const response = await post<{ bill: Bill }>('/cashier/payments', body);
+      setBill(response.bill);
+      notice.ok(method === 'CASH' ? 'Pembayaran tunai tercatat' : 'QRIS menunggu verifikasi kasir');
+      await load();
+    } catch (cause) {
+      notice.fail(cause);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function verify(paymentId: string) {
+    try {
+      await post(`/cashier/payments/${paymentId}/verify`, {});
+      notice.ok('Pembayaran QRIS diverifikasi');
+      await load();
+      if (bill) await selectBill(bill.sessionId);
+    } catch (cause) {
+      notice.fail(cause);
+    }
+  }
+
+  async function reject(paymentId: string) {
+    const reason = window.prompt('Alasan penolakan:', 'Pembayaran tidak ditemukan');
+    if (!reason) return;
+    try {
+      await post(`/cashier/payments/${paymentId}/reject`, { reason });
+      notice.ok('Pembayaran ditolak');
+      await load();
+      if (bill) await selectBill(bill.sessionId);
+    } catch (cause) {
+      notice.fail(cause);
+    }
+  }
+
+  async function closeBill() {
+    if (!bill) return;
+    try {
+      await post(`/cashier/sessions/${bill.sessionId}/close`, {});
+      notice.ok('Sesi ditutup');
+      await load();
+    } catch (cause) {
+      notice.fail(cause);
+    }
+  }
+
+  async function openShift() {
+    try {
+      await post('/cashier/shifts/open', { openingCash: Number(openingCash) });
+      notice.ok('Shift dibuka');
+      await load();
+    } catch (cause) {
+      notice.fail(cause);
+    }
+  }
+
+  async function closeShift() {
+    if (!shift) return;
+    setBusy(true);
+    try {
+      const result = await post<Record<string, unknown>>(`/cashier/shifts/${shift.id}/close`, {
+        closingCash: Number(closingCash),
+        notes: closeNotes || undefined,
+      });
+      setCloseResult(result);
+      notice.ok('Shift ditutup');
+      await load();
+    } catch (cause) {
+      notice.fail(cause);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (error) return <ErrorBox error={error} onRetry={() => void load()} />;
+  if (!bill && bills.length === 0 && !shift) return <Loading label="Memuat kasir…" />;
+
+  return (
+    <>
+      <PageHeader title="Kasir & Bill" subtitle="Bill per meja, pembayaran tunai/QRIS, dan rekonsiliasi shift." />
+
+      <section className="card mb-6 p-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="font-bold">Shift kasir</h2>
+            <p className="text-xs text-muted">
+              {shift ? `Dibuka ${dateTime(shift.openedAt)}` : 'Belum ada shift aktif'}
+            </p>
+          </div>
+          {shift ? <StatusBadge status="OPEN" /> : <span className="badge bg-slate-100 text-muted">Tidak aktif</span>}
+        </div>
+        {shift ? (
+          <div className="mt-4 flex flex-wrap items-end gap-3">
+            <div className="w-40">
+              <label className="label">Uang di laci</label>
+              <input className="input" type="number" min="0" value={closingCash} onChange={(e) => setClosingCash(e.target.value)} />
+            </div>
+            <div className="min-w-56 flex-1">
+              <label className="label">Catatan</label>
+              <input className="input" value={closeNotes} onChange={(e) => setCloseNotes(e.target.value)} />
+            </div>
+            <button className="btn-secondary" disabled={busy} onClick={() => void closeShift()}>Tutup shift</button>
+          </div>
+        ) : (
+          <div className="mt-4 flex flex-wrap items-end gap-3">
+            <div className="w-48">
+              <label className="label">Kas awal (Rp)</label>
+              <input className="input" type="number" min="0" value={openingCash} onChange={(e) => setOpeningCash(e.target.value)} />
+            </div>
+            <button className="btn-primary" onClick={() => void openShift()}>Buka shift</button>
+          </div>
+        )}
+        {closeResult !== null && (
+          <pre className="mt-4 overflow-auto rounded-xl bg-slate-50 p-3 text-xs text-muted">
+            {JSON.stringify(closeResult, null, 2)}
+          </pre>
+        )}
+      </section>
+
+      <div className="grid gap-5 lg:grid-cols-[300px_1fr]">
+        <div className="card divide-y divide-line">
+          <div className="p-4 text-sm font-bold">Bill terbuka</div>
+          {bills.length === 0 ? (
+            <EmptyState title="Belum ada bill" hint="Bill muncul saat pelanggan/waiter membuat pesanan." />
+          ) : (
+            bills.map((item) => (
+              <button
+                key={item.sessionId}
+                onClick={() => void selectBill(item.sessionId)}
+                className={`block w-full px-4 py-3 text-left ${bill?.sessionId === item.sessionId ? 'bg-brand-50' : 'hover:bg-slate-50'}`}
+              >
+                <div className="flex justify-between text-sm font-semibold">
+                  <span>{item.table}</span>
+                  <span className={item.balance > 0 ? 'text-brand-700' : 'text-emerald-700'}>
+                    {rupiah(item.balance)}
+                  </span>
+                </div>
+                <p className="mt-1 text-[11px] text-muted">{dateTime(item.openedAt)}</p>
+              </button>
+            ))
+          )}
+        </div>
+
+        <div className="card p-5">
+          {!bill ? (
+            <EmptyState title="Pilih bill" hint="Pilih meja di sebelah kiri untuk melihat rincian." />
+          ) : (
+            <>
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <h2 className="text-lg font-bold">{bill.table.displayName}</h2>
+                  <p className="text-xs text-muted">Sesi dibuka {dateTime(bill.openedAt)}</p>
+                </div>
+                <StatusBadge status={bill.sessionStatus} />
+              </div>
+
+              <div className="mt-5 divide-y divide-line border-y border-line">
+                {bill.orders.map((order) => (
+                  <div key={order.id} className="py-3">
+                    <div className="flex justify-between">
+                      <span className="text-sm font-semibold">{order.orderNumber}</span>
+                      <StatusBadge status={order.status} />
+                    </div>
+                    {order.items.map((item) => (
+                      <div key={item.id} className="mt-1 flex justify-between gap-2 text-xs text-muted">
+                        <span>{item.quantity}× {item.name}</span>
+                        <span>{rupiah(item.lineTotal)}</span>
+                      </div>
+                    ))}
+                  </div>
+                ))}
+                {bill.orders.length === 0 && <p className="py-3 text-sm text-muted">Tidak ada item pada bill ini.</p>}
+              </div>
+
+              <div className="mt-4 grid gap-2 text-sm sm:grid-cols-3">
+                <Total label="Total tagihan" value={bill.total} />
+                <Total label="Sudah dibayar" value={bill.paid} />
+                <Total label="Sisa" value={bill.balance} accent />
+              </div>
+
+              {bill.payments.length > 0 && (
+                <div className="mt-5">
+                  <h3 className="mb-2 text-sm font-bold">Riwayat pembayaran</h3>
+                  <div className="space-y-2">
+                    {bill.payments.map((payment) => (
+                      <div key={payment.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line p-3 text-sm">
+                        <div>
+                          <p className="font-semibold">{payment.method === 'CASH' ? 'Tunai' : 'QRIS statis'} · {rupiah(payment.amount)}</p>
+                          <p className="text-xs text-muted">
+                            {dateTime(payment.createdAt)}
+                            {payment.changeDue !== null && ` · kembalian ${rupiah(payment.changeDue)}`}
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <StatusBadge status={payment.status} />
+                          {payment.status === 'PENDING_VERIFICATION' && (
+                            <>
+                              <button className="btn-primary !px-3 !py-1.5 !text-xs" onClick={() => void verify(payment.id)}>Verifikasi</button>
+                              <button className="btn-secondary !px-3 !py-1.5 !text-xs" onClick={() => void reject(payment.id)}>Tolak</button>
+                            </>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {bill.balance > 0 && (
+                <div className="mt-5 grid gap-4 border-t border-line pt-5 sm:grid-cols-2">
+                  <div className="rounded-xl border border-line p-4">
+                    <h3 className="text-sm font-bold">Bayar tunai</h3>
+                    <label className="label mt-3">Uang diterima</label>
+                    <input className="input" type="number" min={bill.balance} value={tendered} onChange={(e) => setTendered(e.target.value)} />
+                    <p className="mt-2 text-xs text-muted">Kembalian: {rupiah(Math.max(0, Number(tendered) - bill.balance))}</p>
+                    <button className="btn-primary mt-3 w-full !py-2 !text-xs" disabled={busy} onClick={() => void record('CASH')}>
+                      Catat pembayaran
+                    </button>
+                  </div>
+                  <div className="rounded-xl border border-line bg-amber-50/50 p-4">
+                    <h3 className="text-sm font-bold">QRIS statis</h3>
+                    <p className="mt-2 text-xs text-muted">{qris?.instructions}</p>
+                    {qris?.staticPayload && (
+                      <p className="mt-2 break-all rounded-lg bg-white p-2 font-mono text-[10px] text-muted ring-1 ring-line">
+                        {qris.staticPayload}
+                      </p>
+                    )}
+                    <p className="mt-2 text-[11px] font-semibold text-amber-800">
+                      Bill tetap unpaid sampai kasir memverifikasi via aplikasi merchant.
+                    </p>
+                    <button className="btn-secondary mt-3 w-full !py-2 !text-xs" disabled={busy} onClick={() => void record('QRIS_STATIC')}>
+                      Buat tagihan QRIS
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {bill.balance === 0 && bill.sessionStatus === 'OPEN' && (
+                <button className="btn-secondary mt-5 w-full" onClick={() => void closeBill()}>
+                  Tutup sesi & meja
+                </button>
+              )}
+            </>
+          )}
+        </div>
+      </div>
+      <Notice notice={notice.notice} />
+    </>
+  );
+}
+
+function Total({ label, value, accent = false }: { label: string; value: number; accent?: boolean }) {
+  return (
+    <div className="rounded-xl bg-slate-50 px-3 py-2">
+      <p className="text-[11px] text-muted">{label}</p>
+      <p className={`font-bold ${accent ? 'text-brand-700' : ''}`}>{rupiah(value)}</p>
+    </div>
+  );
+}
