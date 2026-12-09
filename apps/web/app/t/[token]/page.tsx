@@ -9,6 +9,7 @@ import {
   newIdempotencyKey,
   post,
   rupiah,
+  setTenantTimezone,
   type Category,
 } from '@/lib/api';
 import { EmptyState, ErrorBox, Loading } from '@/components/ui';
@@ -41,11 +42,19 @@ export default function CustomerOrderPage() {
   } | null>(null);
   const [waiterMessage, setWaiterMessage] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
+  const [savedStatusToken, setSavedStatusToken] = useState<string | null>(null);
+
+  useEffect(() => {
+    setSavedStatusToken(localStorage.getItem(`warkop-order-${token}`));
+  }, [token]);
 
   useEffect(() => {
     setError(null);
     api<MenuResponse>(`/public/tables/${encodeURIComponent(token)}/menu`)
-      .then(setMenu)
+      .then((value) => {
+        setTenantTimezone(value.business.timezone);
+        setMenu(value);
+      })
       .catch(setError);
   }, [token, reloadKey]);
 
@@ -99,6 +108,7 @@ export default function CustomerOrderPage() {
       });
       if (response.statusToken) {
         localStorage.setItem(`warkop-order-${token}`, response.statusToken);
+        setSavedStatusToken(response.statusToken);
       }
       setCart([]);
       setNotes('');
@@ -138,6 +148,23 @@ export default function CustomerOrderPage() {
       <div className="mx-auto max-w-6xl px-4 py-6 sm:px-6">
         {waiterMessage && (
           <p className="mb-4 rounded-xl bg-sky-50 px-4 py-3 text-sm text-sky-800">{waiterMessage}</p>
+        )}
+        {!result && savedStatusToken && (
+          <div className="card mb-5 flex flex-wrap items-center justify-between gap-2 border-brand-200 bg-brand-50/50 p-4">
+            <p className="text-sm font-medium">Anda memiliki pesanan sebelumnya pada meja ini.</p>
+            <div className="flex gap-2">
+              <Link href={`/o/${savedStatusToken}`} className="btn-primary !py-1.5 !text-xs">Lihat status</Link>
+              <button
+                className="btn-ghost !py-1.5 !text-xs"
+                onClick={() => {
+                  localStorage.removeItem(`warkop-order-${token}`);
+                  setSavedStatusToken(null);
+                }}
+              >
+                Hapus
+              </button>
+            </div>
+          </div>
         )}
         {result && (
           <div className="card animate-in mb-6 flex flex-wrap items-center justify-between gap-3 border-emerald-200 bg-emerald-50/60 p-5">

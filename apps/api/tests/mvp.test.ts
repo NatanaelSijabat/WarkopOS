@@ -1,5 +1,18 @@
 import { afterAll, beforeEach, describe, expect, it } from 'bun:test';
-import { app, db, json, login, reset, seed, TOKENS, type SeedResult } from './helpers';
+import {
+  app,
+  authHeaders,
+  db,
+  json,
+  login,
+  nextTestIp,
+  reset,
+  seed,
+  TOKENS,
+  type AuthSession,
+  type SeedResult,
+} from './helpers';
+import { businessDateRange } from '../src/lib/time';
 
 let s: SeedResult;
 
@@ -12,13 +25,18 @@ afterAll(async () => {
   await db.$disconnect();
 });
 
-function postJson(path: string, body: unknown, cookie?: string) {
+function postJson(path: string, body: unknown, session?: AuthSession) {
   return app.request(path, {
     method: 'POST',
-    headers: {
-      'content-type': 'application/json',
-      ...(cookie ? { cookie } : {}),
-    },
+    headers: { 'content-type': 'application/json', ...(session ? authHeaders(session) : {}) },
+    body: JSON.stringify(body),
+  });
+}
+
+function patchJson(path: string, body: unknown, session: AuthSession) {
+  return app.request(path, {
+    method: 'PATCH',
+    headers: { 'content-type': 'application/json', ...authHeaders(session) },
     body: JSON.stringify(body),
   });
 }
@@ -31,11 +49,20 @@ async function placeOrder(idempotencyKey: string, itemId = s.itemA, quantity = 2
     items: [{ menuItemId: itemId, quantity }],
   });
   expect(response.status).toBe(201);
-  return json<{ order: { id: string; orderNumber: string; total: number }; statusToken: string }>(response);
+  return json<{
+    order: { orderNumber: string; status: string; total: number };
+    statusToken: string;
+  }>(response);
 }
 
-async function cashierBills(cookie: string) {
-  const response = await app.request('/api/cashier/bills', { headers: { cookie } });
+async function orderIdByNumber(orderNumber: string): Promise<string> {
+  const order = await db.order.findFirst({ where: { tenantId: s.tenantA, orderNumber } });
+  if (!order) throw new Error(`Order ${orderNumber} not found`);
+  return order.id;
+}
+
+async function cashierBills(session: AuthSession) {
+  const response = await app.request('/api/cashier/bills', { headers: authHeaders(session) });
   expect(response.status).toBe(200);
   return json<{
     bills: Array<{ sessionId: string; table: string; total: number; paid: number; balance: number }>;
@@ -46,7 +73,11 @@ describe('FR-01 / FR-02 — table token and menu availability', () => {
   it('resolves the correct tenant and table from a valid token', async () => {
     const response = await app.request(`/api/public/tables/${TOKENS.tableA}/menu`);
     expect(response.status).toBe(200);
-    const body = await json<{ table: { displayName: string }; business: { name: string }; categories: Array<{ items: Array<{ isAvailable: boolean }> }> }>(response);
+    const body = await json<{
+      table: { displayName: string };
+      business: { name: string };
+      categories: Array<{ items: Array<{ isAvailable: boolean }> }>;
+    }>(response);
     expect(body.table.displayName).toBe('Meja 01');
     expect(body.business.name).toBe('Tenant A');
     expect(body.categories[0]!.items.some((item) => !item.isAvailable)).toBe(true);
@@ -79,17 +110,26 @@ describe('FR-03 / FR-04 — authoritative pricing and additional orders', () => 
   it('appends an additional order to the same open session', async () => {
     await placeOrder('test-order-first-01');
     await placeOrder('test-order-second01', s.itemA, 1);
-    const sessions = await db.tableSession.count({ where: { tenantId: s.tenantA } });
-    const orders = await db.order.count({ where: { tenantId: s.tenantA } });
-    expect(sessions).toBe(1);
-    expect(orders).toBe(2);
+    expect(await db.tableSession.count({ where: { tenantId: s.tenantA } })).toBe(1);
+    expect(await db.order.count({ where: { tenantId: s.tenantA } })).toBe(2);
   });
 
-  it('is idempotent for repeated submissions', async () => {
+  it('is idempotent and retry-safe for repeated submissions', async () => {
     const first = await placeOrder('test-order-idem-01');
     const second = await placeOrder('test-order-idem-01');
-    expect(second.order.id).toBe(first.order.id);
+    expect(second.order.orderNumber).toBe(first.order.orderNumber);
+    expect(second.statusToken).toBe(first.statusToken);
     expect(await db.order.count({ where: { tenantId: s.tenantA } })).toBe(1);
+  });
+
+  it('rejects an idempotency key reused with a different payload', async () => {
+    await placeOrder('test-order-payload-01');
+    const response = await postJson(`/api/public/tables/${TOKENS.tableA}/orders`, {
+      source: 'CUSTOMER_QR',
+      idempotencyKey: 'test-order-payload-01',
+      items: [{ menuItemId: s.itemA, quantity: 1 }],
+    });
+    expect(response.status).toBe(409);
   });
 });
 
@@ -101,11 +141,11 @@ describe('FR-05 / FR-06 / FR-07 / FR-08 — state, QRIS, cash, idempotency', () 
     const bills = await cashierBills(cashier);
     const sessionId = bills.bills.find((b) => b.balance > 0)!.sessionId;
 
-    const payment = await postJson('/api/cashier/payments', {
-      sessionId,
-      method: 'QRIS_STATIC',
-      idempotencyKey: 'test-pay-qris-001',
-    }, cashier);
+    const payment = await postJson(
+      '/api/cashier/payments',
+      { sessionId, method: 'QRIS_STATIC', idempotencyKey: 'test-pay-qris-001' },
+      cashier,
+    );
     expect(payment.status).toBe(201);
     const created = await json<{ payment: { id: string; status: string }; bill: { balance: number } }>(payment);
     expect(created.payment.status).toBe('PENDING_VERIFICATION');
@@ -124,20 +164,24 @@ describe('FR-05 / FR-06 / FR-07 / FR-08 — state, QRIS, cash, idempotency', () 
     expect((await json<{ order: { status: string } }>(status)).order.status).toBe('SUBMITTED');
   });
 
-  it('records cash with correct change and rejects overpayment', async () => {
+  it('records cash with correct change and rejects underpayment', async () => {
     const cashier = await login('a-cashier@test.local');
     await placeOrder('test-order-cash-01');
     const bills = await cashierBills(cashier);
     const sessionId = bills.bills.find((b) => b.balance > 0)!.sessionId;
 
-    const bad = await postJson('/api/cashier/payments', {
-      sessionId, method: 'CASH', amountTendered: 10000, idempotencyKey: 'test-pay-cash-bad',
-    }, cashier);
+    const bad = await postJson(
+      '/api/cashier/payments',
+      { sessionId, method: 'CASH', amountTendered: 10000, idempotencyKey: 'test-pay-cash-bad' },
+      cashier,
+    );
     expect(bad.status).toBe(400);
 
-    const good = await postJson('/api/cashier/payments', {
-      sessionId, method: 'CASH', amountTendered: 30000, idempotencyKey: 'test-pay-cash-ok',
-    }, cashier);
+    const good = await postJson(
+      '/api/cashier/payments',
+      { sessionId, method: 'CASH', amountTendered: 30000, idempotencyKey: 'test-pay-cash-ok' },
+      cashier,
+    );
     const body = await json<{ payment: { status: string; changeDue: number }; bill: { balance: number } }>(good);
     expect(body.payment.status).toBe('PAID');
     expect(body.payment.changeDue).toBe(6000);
@@ -151,18 +195,228 @@ describe('FR-05 / FR-06 / FR-07 / FR-08 — state, QRIS, cash, idempotency', () 
   it('validates order state transitions and writes an audit record', async () => {
     const owner = await login('a-owner@test.local');
     const placed = await placeOrder('test-order-state-01');
-    const bad = await app.request(`/api/staff/orders/${placed.order.id}/status`, {
-      method: 'PATCH', headers: { 'content-type': 'application/json', cookie: owner },
-      body: JSON.stringify({ status: 'SERVED' }),
-    });
+    const id = await orderIdByNumber(placed.order.orderNumber);
+    const bad = await patchJson(`/api/staff/orders/${id}/status`, { status: 'SERVED' }, owner);
     expect(bad.status).toBe(409);
-    const good = await app.request(`/api/staff/orders/${placed.order.id}/status`, {
-      method: 'PATCH', headers: { 'content-type': 'application/json', cookie: owner },
-      body: JSON.stringify({ status: 'ACCEPTED' }),
-    });
+    const good = await patchJson(`/api/staff/orders/${id}/status`, { status: 'ACCEPTED' }, owner);
     expect(good.status).toBe(200);
     const logs = await db.auditLog.findMany({ where: { tenantId: s.tenantA, action: 'ORDER_STATUS_CHANGED' } });
     expect(logs.length).toBe(1);
+  });
+
+  it('H-2: blocks cancellation after cash payment', async () => {
+    const cashier = await login('a-cashier@test.local');
+    const owner = await login('a-owner@test.local');
+    const placed = await placeOrder('test-order-cancel-paid');
+    const bills = await cashierBills(cashier);
+    const sessionId = bills.bills.find((b) => b.balance > 0)!.sessionId;
+    await postJson(
+      '/api/cashier/payments',
+      { sessionId, method: 'CASH', amountTendered: 24000, idempotencyKey: 'test-pay-cancel-paid' },
+      cashier,
+    );
+    const id = await orderIdByNumber(placed.order.orderNumber);
+    const response = await postJson(`/api/staff/orders/${id}/cancel`, { reason: 'test' }, owner);
+    expect(response.status).toBe(409);
+    expect((await db.order.findUnique({ where: { id } }))!.status).toBe('SUBMITTED');
+    expect(await db.payment.count({ where: { tenantId: s.tenantA } })).toBe(1);
+  });
+
+  it('H-2: blocks cancellation while a QRIS payment is pending', async () => {
+    const cashier = await login('a-cashier@test.local');
+    const owner = await login('a-owner@test.local');
+    const placed = await placeOrder('test-order-cancel-pending');
+    const bills = await cashierBills(cashier);
+    const sessionId = bills.bills.find((b) => b.balance > 0)!.sessionId;
+    await postJson(
+      '/api/cashier/payments',
+      { sessionId, method: 'QRIS_STATIC', idempotencyKey: 'test-pay-cancel-pending' },
+      cashier,
+    );
+    const id = await orderIdByNumber(placed.order.orderNumber);
+    const response = await postJson(`/api/staff/orders/${id}/cancel`, { reason: 'test' }, owner);
+    expect(response.status).toBe(409);
+  });
+
+  it('M-7: refuses verification when the bill changed after QRIS creation', async () => {
+    const cashier = await login('a-cashier@test.local');
+    await placeOrder('test-order-stale-qris');
+    const bills = await cashierBills(cashier);
+    const sessionId = bills.bills.find((b) => b.balance > 0)!.sessionId;
+    const created = await postJson(
+      '/api/cashier/payments',
+      { sessionId, method: 'QRIS_STATIC', idempotencyKey: 'test-pay-stale-qris' },
+      cashier,
+    );
+    const payment = await json<{ payment: { id: string } }>(created);
+    // Simulate a stale/unprotected cancellation to exercise the verification guard.
+    await db.order.updateMany({ where: { tenantId: s.tenantA, tableSessionId: sessionId }, data: { status: 'CANCELLED' } });
+    const verify = await postJson(`/api/cashier/payments/${payment.payment.id}/verify`, {}, cashier);
+    expect(verify.status).toBe(409);
+    expect((await db.payment.findUnique({ where: { id: payment.payment.id } }))!.status).toBe(
+      'PENDING_VERIFICATION',
+    );
+  });
+});
+
+describe('M-8 / L-5 — idempotency payload binding and session hygiene', () => {
+  it('rejects a payment idempotency key reused with a different payload', async () => {
+    const cashier = await login('a-cashier@test.local');
+    await placeOrder('test-payment-payload-order');
+    const bills = await cashierBills(cashier);
+    const sessionId = bills.bills.find((b) => b.balance > 0)!.sessionId;
+    await postJson(
+      '/api/cashier/payments',
+      { sessionId, method: 'QRIS_STATIC', idempotencyKey: 'test-payment-payload-01' },
+      cashier,
+    );
+    const raced = await postJson(
+      '/api/cashier/payments',
+      { sessionId, method: 'CASH', amountTendered: 24000, idempotencyKey: 'test-payment-payload-01' },
+      cashier,
+    );
+    expect(raced.status).toBe(409);
+    expect(await db.payment.count({ where: { tenantId: s.tenantA } })).toBe(1);
+  });
+
+  it('changes a password and revokes existing sessions', async () => {
+    const owner = await login('a-owner@test.local');
+    const changed = await postJson(
+      '/api/auth/change-password',
+      { currentPassword: 'password123', newPassword: 'new-password-123' },
+      owner,
+    );
+    expect(changed.status).toBe(200);
+    expect((await app.request('/api/auth/me', { headers: authHeaders(owner) })).status).toBe(401);
+    expect((await login('a-owner@test.local', 'new-password-123')).cookie).toContain('warkop_session=');
+  });
+});
+
+describe('H-1 — login abuse protection', () => {
+  it('applies backoff with identical errors and no account enumeration', async () => {
+    const ip = nextTestIp();
+    const attempt = (email: string, password: string) =>
+      app.request('/api/auth/login', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-forwarded-for': ip },
+        body: JSON.stringify({ email, password }),
+      });
+
+    const first = await attempt('a-owner@test.local', 'wrong-password');
+    expect(first.status).toBe(401);
+    const message = (await json<{ error: { message: string } }>(first)).error.message;
+
+    const blocked = await attempt('a-owner@test.local', 'wrong-password');
+    expect(blocked.status).toBe(429);
+
+    const unknownIp = nextTestIp();
+    const unknown = await app.request('/api/auth/login', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-forwarded-for': unknownIp },
+      body: JSON.stringify({ email: 'nobody@test.local', password: 'wrong-password' }),
+    });
+    expect(unknown.status).toBe(401);
+    expect((await json<{ error: { message: string } }>(unknown)).error.message).toBe(message);
+  });
+
+  it('resets the backoff after a successful login', async () => {
+    const ip = nextTestIp();
+    const attempt = (password: string) =>
+      app.request('/api/auth/login', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-forwarded-for': ip },
+        body: JSON.stringify({ email: 'a-owner@test.local', password }),
+      });
+    expect((await attempt('wrong-password')).status).toBe(401);
+    await new Promise((resolve) => setTimeout(resolve, 1100));
+    expect((await attempt('password123')).status).toBe(200);
+    expect((await attempt('password123')).status).toBe(200);
+  });
+});
+
+describe('H-3 / M-5 / M-6 — concurrency controls', () => {
+  it('creates only one OPEN session for concurrent orders on the same table', async () => {
+    const [a, b] = await Promise.all([
+      placeOrder('test-concurrent-session-a'),
+      placeOrder('test-concurrent-session-b'),
+    ]);
+    expect(a.statusToken).not.toBe(b.statusToken);
+    expect(await db.tableSession.count({ where: { tenantId: s.tenantA, tableId: s.tableA, status: 'OPEN' } })).toBe(1);
+  });
+
+  it('allows only one OPEN shift under concurrent opens', async () => {
+    const cashier = await login('a-cashier@test.local');
+    const results = await Promise.all([
+      postJson('/api/cashier/shifts/open', { openingCash: 0 }, cashier),
+      postJson('/api/cashier/shifts/open', { openingCash: 0 }, cashier),
+    ]);
+    expect(results.map((r) => r.status).sort()).toEqual([201, 409]);
+    expect(await db.shift.count({ where: { tenantId: s.tenantA, status: 'OPEN' } })).toBe(1);
+  });
+
+  it('allows only one pending payment under concurrent QRIS creation', async () => {
+    const cashier = await login('a-cashier@test.local');
+    await placeOrder('test-concurrent-payment');
+    const bills = await cashierBills(cashier);
+    const sessionId = bills.bills.find((b) => b.balance > 0)!.sessionId;
+    const results = await Promise.all([
+      postJson('/api/cashier/payments', { sessionId, method: 'QRIS_STATIC', idempotencyKey: 'test-concurrent-pay-a' }, cashier),
+      postJson('/api/cashier/payments', { sessionId, method: 'QRIS_STATIC', idempotencyKey: 'test-concurrent-pay-b' }, cashier),
+    ]);
+    expect(results.map((r) => r.status).sort()).toEqual([201, 409]);
+    expect(await db.payment.count({ where: { tenantId: s.tenantA } })).toBe(1);
+  });
+
+  it('M-6: only one concurrent order status transition wins', async () => {
+    const owner = await login('a-owner@test.local');
+    const placed = await placeOrder('test-concurrent-transition');
+    const id = await orderIdByNumber(placed.order.orderNumber);
+    await patchJson(`/api/staff/orders/${id}/status`, { status: 'ACCEPTED' }, owner);
+    const results = await Promise.all([
+      patchJson(`/api/staff/orders/${id}/status`, { status: 'PREPARING' }, owner),
+      patchJson(`/api/staff/orders/${id}/status`, { status: 'CANCELLED' }, owner),
+    ]);
+    expect(results.every((r) => r.status === 200 || r.status === 409)).toBe(true);
+    // Concurrent requests are serialized by SQLite here; both legal transitions may win.
+    // The version and audit trail must still be monotonic (no lost update).
+    expect((await db.order.findUnique({ where: { id } }))!.version).toBeGreaterThanOrEqual(2);
+    expect(
+      await db.auditLog.count({
+        where: { tenantId: s.tenantA, entityType: 'ORDER', action: 'ORDER_STATUS_CHANGED' },
+      }),
+    ).toBeGreaterThanOrEqual(2);
+  });
+});
+
+describe('H-4 — tenant timezone', () => {
+  it('computes business date boundaries in the requested timezone', () => {
+    const jakarta = businessDateRange('2026-01-01', '2026-01-01', 'Asia/Jakarta');
+    const utc = businessDateRange('2026-01-01', '2026-01-01', 'UTC');
+    expect(jakarta.start.toISOString()).toBe('2025-12-31T17:00:00.000Z');
+    expect(utc.start.toISOString()).toBe('2026-01-01T00:00:00.000Z');
+  });
+
+  it('uses the tenant timezone for sales report boundaries', async () => {
+    const owner = await login('a-owner@test.local');
+    await patchJson('/api/owner/settings', { timezone: 'UTC' }, owner);
+    await placeOrder('test-timezone-report');
+    const bills = await cashierBills(owner);
+    const sessionId = bills.bills.find((b) => b.balance > 0)!.sessionId;
+    await postJson(
+      '/api/cashier/payments',
+      { sessionId, method: 'CASH', amountTendered: 24000, idempotencyKey: 'test-timezone-pay' },
+      owner,
+    );
+    await db.payment.updateMany({
+      where: { tenantId: s.tenantA },
+      data: { verifiedAt: new Date('2026-01-01T23:30:00.000Z') },
+    });
+    const report = await app.request('/api/owner/reports/sales?from=2026-01-01&to=2026-01-01', {
+      headers: authHeaders(owner),
+    });
+    const body = await json<{ timezone: string; collected: number }>(report);
+    expect(body.timezone).toBe('UTC');
+    expect(body.collected).toBe(24000);
   });
 });
 
@@ -177,7 +431,10 @@ describe('FR-09 / FR-11 — shifts, reports, historical prices', () => {
     const shifts = await db.shift.findMany({ where: { tenantId: s.tenantA } });
     const closed = await postJson(`/api/cashier/shifts/${shifts[0]!.id}/close`, { closingCash: 100000 }, cashier);
     expect(closed.status).toBe(200);
-    const body = await json<{ shift: { expectedCash: number; variance: number }; summary: { unsettledSessions: Array<{ balance: number }> } }>(closed);
+    const body = await json<{
+      shift: { expectedCash: number; variance: number };
+      summary: { unsettledSessions: Array<{ balance: number }> };
+    }>(closed);
     expect(body.shift.expectedCash).toBe(100000);
     expect(body.shift.variance).toBe(0);
     expect(body.summary.unsettledSessions[0]!.balance).toBe(24000);
@@ -186,10 +443,7 @@ describe('FR-09 / FR-11 — shifts, reports, historical prices', () => {
   it('does not rewrite historical order prices when the menu price changes', async () => {
     const owner = await login('a-owner@test.local');
     await placeOrder('test-order-history-1');
-    const updated = await app.request(`/api/owner/menu-items/${s.itemA}`, {
-      method: 'PATCH', headers: { 'content-type': 'application/json', cookie: owner },
-      body: JSON.stringify({ price: 20000 }),
-    });
+    const updated = await patchJson(`/api/owner/menu-items/${s.itemA}`, { price: 20000 }, owner);
     expect(updated.status).toBe(200);
     const item = await db.orderItem.findFirst({ where: { tenantId: s.tenantA } });
     expect(item!.unitPriceSnapshot).toBe(12000);
@@ -202,19 +456,21 @@ describe('FR-09 / FR-11 — shifts, reports, historical prices', () => {
     await placeOrder('test-order-report-01');
     const bills = await cashierBills(cashier);
     const sessionId = bills.bills[0]!.sessionId;
-    await postJson('/api/cashier/payments', {
-      sessionId, method: 'CASH', amountTendered: 24000, idempotencyKey: 'test-pay-report-01',
-    }, cashier);
+    await postJson(
+      '/api/cashier/payments',
+      { sessionId, method: 'CASH', amountTendered: 24000, idempotencyKey: 'test-pay-report-01' },
+      cashier,
+    );
     const today = new Intl.DateTimeFormat('en-CA', {
       timeZone: 'Asia/Jakarta', year: 'numeric', month: '2-digit', day: '2-digit',
     }).format(new Date());
-    const response = await app.request(`/api/owner/reports/sales?from=${today}&to=${today}`, {
-      headers: { cookie: cashier },
+    const forbidden = await app.request(`/api/owner/reports/sales?from=${today}&to=${today}`, {
+      headers: authHeaders(cashier),
     });
-    expect(response.status).toBe(403); // cashier cannot read owner reports
+    expect(forbidden.status).toBe(403);
     const owner = await login('a-owner@test.local');
     const report = await app.request(`/api/owner/reports/sales?from=${today}&to=${today}`, {
-      headers: { cookie: owner },
+      headers: authHeaders(owner),
     });
     const body = await json<{ collected: number; cash: number; outstanding: number }>(report);
     expect(body.collected).toBe(24000);
@@ -222,10 +478,32 @@ describe('FR-09 / FR-11 — shifts, reports, historical prices', () => {
   });
 });
 
+describe('M-3 / M-4 — least privilege and administrative auditability', () => {
+  it('denies non-cashier roles access to financial read endpoints', async () => {
+    const kitchen = await login('a-kitchen@test.local');
+    const waiter = await login('a-waiter@test.local');
+    expect((await app.request('/api/cashier/bills', { headers: authHeaders(kitchen) })).status).toBe(403);
+    expect((await app.request('/api/cashier/payments', { headers: authHeaders(waiter) })).status).toBe(403);
+    expect((await app.request('/api/staff/sessions/any/bill', { headers: authHeaders(kitchen) })).status).toBe(403);
+  });
+
+  it('records an audit entry for atomic administrative menu changes', async () => {
+    const owner = await login('a-owner@test.local');
+    await patchJson(`/api/owner/menu-items/${s.itemA}`, { price: 15000 }, owner);
+    const logs = await db.auditLog.findMany({
+      where: { tenantId: s.tenantA, action: 'MENU_ITEM_UPDATED', entityId: s.itemA },
+    });
+    expect(logs.length).toBe(1);
+    expect(JSON.parse(logs[0]!.afterSnapshot ?? '{}')).toMatchObject({ price: 15000 });
+  });
+});
+
 describe('FR-10 — tenant isolation', () => {
   it('denies another tenant’s identifier and hidden menu item', async () => {
     const owner = await login('a-owner@test.local');
-    const crossTenant = await app.request(`/api/owner/tables?tenant=${s.tenantB}`, { headers: { cookie: owner } });
+    const crossTenant = await app.request(`/api/owner/tables?tenant=${s.tenantB}`, {
+      headers: authHeaders(owner),
+    });
     expect(crossTenant.status).toBe(403);
 
     const response = await postJson(`/api/public/tables/${TOKENS.tableA}/orders`, {

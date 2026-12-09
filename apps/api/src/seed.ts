@@ -30,6 +30,9 @@ async function upsertUser(email: string, name: string) {
 }
 
 async function seed() {
+  if (process.env.NODE_ENV === 'production' || process.env.ALLOW_DEMO_SEED !== '1') {
+    throw new Error('Demo seed is disabled. Set ALLOW_DEMO_SEED=1 in a non-production environment.');
+  }
   const alpha = await upsertTenant('Warkop Demo (Tenant A)', 'warkop-demo', {
     qrisStaticPayload: '00020101021226660014ID.CO.QRIS.WWW0215ID2023000000000001',
   });

@@ -89,7 +89,7 @@ export default function ReportsPage() {
             <Card label="Penjualan terkumpul" value={rupiah(sales.collected)} accent />
             <Card label="Tunai" value={rupiah(sales.cash)} />
             <Card label="QRIS" value={rupiah(sales.qris)} />
-            <Card label="Transaksi" value={String(sales.transactionCount)} />
+            <Card label="Pembayaran" value={String(sales.transactionCount)} />
             <Card label="Pesanan dibatalkan" value={rupiah(sales.voidedTotal)} />
             <Card label="Refund" value={rupiah(sales.refundedTotal)} />
             <Card label="Belum dibayar (meja aktif)" value={rupiah(sales.outstanding)} />

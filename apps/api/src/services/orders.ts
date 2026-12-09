@@ -1,10 +1,12 @@
+import { randomUUID } from 'node:crypto';
 import { Prisma } from '@prisma/client';
 import type { Role } from '../config';
 import { ORDER_TRANSITIONS, type OrderStatus } from '../config';
 import { audit } from '../audit';
 import { db } from '../db';
 import { badRequest, conflict, forbidden, notFound } from '../lib/errors';
-import { randomToken, sha256 } from '../lib/crypto';
+import { sha256 } from '../lib/crypto';
+import { orderStatusToken, payloadHash } from '../lib/idempotency';
 import { resolveOpenSession } from './sessions';
 
 export interface OrderLineInput {
@@ -34,6 +36,22 @@ function orderInclude() {
   return { items: true, tableSession: { include: { table: true } } } as const;
 }
 
+function orderPayload(input: CreateOrderInput) {
+  return {
+    sessionId: input.sessionId ?? null,
+    tableId: input.tableId ?? null,
+    source: input.source,
+    notes: input.notes ?? null,
+    items: [...input.items]
+      .map((line) => ({
+        menuItemId: line.menuItemId,
+        quantity: line.quantity,
+        notes: line.notes ?? null,
+      }))
+      .sort((a, b) => a.menuItemId.localeCompare(b.menuItemId)),
+  };
+}
+
 /** Returns the authoritative persisted order, never trusting client totals. */
 export async function createOrder(input: CreateOrderInput) {
   if (!input.idempotencyKey || input.idempotencyKey.length > 128) {
@@ -46,6 +64,7 @@ export async function createOrder(input: CreateOrderInput) {
       throw badRequest('Quantity must be between 1 and 50');
     }
   }
+  const hash = payloadHash(orderPayload(input));
 
   const existing = await db.order.findUnique({
     where: {
@@ -56,9 +75,16 @@ export async function createOrder(input: CreateOrderInput) {
     },
     include: orderInclude(),
   });
-  if (existing) return { order: existing, created: false, publicOrderToken: null };
-
-  const publicOrderToken = randomToken(24);
+  if (existing) {
+    if (existing.idempotencyPayloadHash && existing.idempotencyPayloadHash !== hash) {
+      throw conflict('Idempotency key was reused with a different order payload');
+    }
+    return {
+      order: existing,
+      created: false,
+      statusToken: orderStatusToken(input.tenantId, existing.id, input.idempotencyKey),
+    };
+  }
 
   try {
     const result = await db.$transaction(async (tx) => {
@@ -71,7 +97,16 @@ export async function createOrder(input: CreateOrderInput) {
         },
         include: orderInclude(),
       });
-      if (duplicate) return { order: duplicate, created: false, publicOrderToken: null };
+      if (duplicate) {
+        if (duplicate.idempotencyPayloadHash && duplicate.idempotencyPayloadHash !== hash) {
+          throw conflict('Idempotency key was reused with a different order payload');
+        }
+        return {
+          order: duplicate,
+          created: false,
+          statusToken: orderStatusToken(input.tenantId, duplicate.id, input.idempotencyKey),
+        };
+      }
 
       let sessionId = input.sessionId ?? null;
       if (!sessionId) {
@@ -113,9 +148,12 @@ export async function createOrder(input: CreateOrderInput) {
         };
       });
 
-      const orderNumber = `ORD-${Date.now().toString(36).toUpperCase()}-${randomToken(3).toUpperCase()}`;
+      const orderId = randomUUID();
+      const statusToken = orderStatusToken(input.tenantId, orderId, input.idempotencyKey);
+      const orderNumber = `ORD-${Date.now().toString(36).toUpperCase()}-${statusToken.slice(0, 4).toUpperCase()}`;
       const order = await tx.order.create({
         data: {
+          id: orderId,
           tenantId: input.tenantId,
           tableSessionId: sessionId,
           orderNumber,
@@ -126,8 +164,9 @@ export async function createOrder(input: CreateOrderInput) {
           adjustmentTotal: 0,
           total: subtotal,
           createdByUserId: input.actorUserId,
-          publicOrderTokenHash: sha256(publicOrderToken),
+          publicOrderTokenHash: sha256(statusToken),
           idempotencyKey: input.idempotencyKey,
+          idempotencyPayloadHash: hash,
           items: { create: lines },
         },
         include: orderInclude(),
@@ -158,7 +197,7 @@ export async function createOrder(input: CreateOrderInput) {
         requestId: input.requestId,
       });
 
-      return { order, created: true, publicOrderToken };
+      return { order, created: true, statusToken };
     });
     return result;
   } catch (error) {
@@ -172,7 +211,13 @@ export async function createOrder(input: CreateOrderInput) {
         },
         include: orderInclude(),
       });
-      if (raced) return { order: raced, created: false, publicOrderToken: null };
+      if (raced) {
+        return {
+          order: raced,
+          created: false,
+          statusToken: orderStatusToken(input.tenantId, raced.id, input.idempotencyKey),
+        };
+      }
     }
     throw error;
   }
@@ -194,9 +239,33 @@ export async function changeOrderStatus(
     if (!allowed.includes(input.to)) {
       throw conflict(`Cannot change order from ${order.status} to ${input.to}`);
     }
-    const updated = await tx.order.update({
+
+    if (input.to === 'CANCELLED') {
+      const recordedPayments = await tx.payment.count({
+        where: {
+          tenantId: input.tenantId,
+          tableSessionId: order.tableSessionId,
+          status: { in: ['PAID', 'PENDING_VERIFICATION'] },
+        },
+      });
+      if (recordedPayments > 0) {
+        throw conflict('Cannot cancel an order with recorded or pending payments; an audited refund flow is required');
+      }
+    }
+
+    const changed = await tx.order.updateMany({
+      where: {
+        id: order.id,
+        tenantId: input.tenantId,
+        status: order.status,
+        version: order.version,
+      },
+      data: { status: input.to, version: { increment: 1 } },
+    });
+    if (changed.count !== 1) throw conflict('Order changed concurrently; retry with fresh state');
+
+    const updated = await tx.order.findUniqueOrThrow({
       where: { id: order.id },
-      data: { status: input.to },
       include: orderInclude(),
     });
     await audit(tx, {
@@ -206,8 +275,8 @@ export async function changeOrderStatus(
       action: 'ORDER_STATUS_CHANGED',
       entityType: 'ORDER',
       entityId: order.id,
-      before: { status: order.status },
-      after: { status: input.to },
+      before: { status: order.status, version: order.version },
+      after: { status: input.to, version: updated.version },
       reason: input.reason,
       requestId: input.requestId,
     });

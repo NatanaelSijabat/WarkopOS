@@ -32,6 +32,10 @@ export const statusChangeSchema = z.object({
 });
 
 export const cancelSchema = z.object({ reason: z.string().min(1).max(300) });
+export const passwordChangeSchema = z.object({
+  currentPassword: z.string().min(8).max(200),
+  newPassword: z.string().min(8).max(200),
+});
 
 export const paymentSchema = z.object({
   sessionId: idSchema,
@@ -88,9 +92,6 @@ export const memberUpdateSchema = z.object({
 });
 
 export const settingsSchema = z.object({
-  singleOpenSessionPerTable: z.boolean().optional(),
-  allowOrderBeforeAcceptance: z.boolean().optional(),
-  allowSplitPayment: z.boolean().optional(),
   requireOrderServedBeforeSessionClose: z.boolean().optional(),
   qrisMerchantName: z.string().max(100).optional(),
   qrisStaticPayload: z.string().max(2000).optional(),

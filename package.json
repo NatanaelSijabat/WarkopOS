@@ -11,9 +11,9 @@
     "dev:api": "npm run dev --workspace @warkopos/api",
     "dev:web": "npm run dev --workspace @warkopos/web",
     "db:generate": "prisma generate --schema apps/api/prisma/schema.prisma",
-    "db:push": "prisma db push --schema apps/api/prisma/schema.prisma",
+    "db:push": "prisma db push --schema apps/api/prisma/schema.prisma && node scripts/db-constraints.mjs",
     "db:setup": "npm run db:generate && npm run db:push && npm run db:seed",
-    "db:seed": "bun apps/api/src/seed.ts",
+    "db:seed": "node scripts/seed.mjs",
     "typecheck": "tsc -p apps/api/tsconfig.json --noEmit && tsc -p apps/web/tsconfig.json --noEmit",
     "test": "node scripts/test.mjs",
     "build": "npm run build --workspace @warkopos/web"

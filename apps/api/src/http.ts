@@ -2,7 +2,7 @@ import type { Context, MiddlewareHandler } from 'hono';
 import { getCookie } from 'hono/cookie';
 import { createMiddleware } from 'hono/factory';
 import { z } from 'zod';
-import { COOKIE_NAME, type Role, ROLES } from './config';
+import { COOKIE_NAME, CSRF_COOKIE_NAME, type Role, ROLES } from './config';
 import { db } from './db';
 import { badRequest, forbidden, unauthorized } from './lib/errors';
 import { randomToken, sha256 } from './lib/crypto';
@@ -24,16 +24,14 @@ export const requestIdMiddleware: MiddlewareHandler<AppEnv> = async (c, next) =>
   await next();
 };
 
-/** SameSite=Lax cookies + Origin check provide baseline CSRF protection. */
+/** Double-submit CSRF token plus Origin validation and SameSite cookies. */
 export const csrfMiddleware: MiddlewareHandler<AppEnv> = async (c, next) => {
   if (!['GET', 'HEAD', 'OPTIONS'].includes(c.req.method)) {
     const origin = c.req.header('origin');
     if (origin) {
       const host = c.req.header('host') ?? '';
       const devOrigins =
-        process.env.NODE_ENV === 'production'
-          ? []
-          : ['localhost:3000', '127.0.0.1:3000'];
+        process.env.NODE_ENV === 'production' ? [] : ['localhost:3000', '127.0.0.1:3000'];
       let allowed = false;
       try {
         const originHost = new URL(origin).host;
@@ -42,6 +40,19 @@ export const csrfMiddleware: MiddlewareHandler<AppEnv> = async (c, next) => {
         allowed = false;
       }
       if (!allowed) throw forbidden('Cross-origin request rejected');
+    }
+
+    // Public endpoints and login are not authenticated by a browser session cookie.
+    const isPublic = c.req.path.startsWith('/api/public/') || c.req.path === '/api/auth/login';
+    const hasSession = Boolean(getCookie(c, COOKIE_NAME));
+    if (isPublic && !hasSession) {
+      await next();
+      return;
+    }
+    const cookieToken = getCookie(c, CSRF_COOKIE_NAME);
+    const headerToken = c.req.header('x-csrf-token');
+    if (!cookieToken || !headerToken || cookieToken !== headerToken) {
+      throw forbidden('Invalid CSRF token');
     }
   }
   await next();

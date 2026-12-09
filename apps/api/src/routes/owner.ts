@@ -96,15 +96,42 @@ ownerRoutes.post('/tables', async (c) => {
     });
     return row;
   });
-  return c.json({ table: { ...created, publicToken: token } }, 201);
+  return c.json(
+    {
+      table: {
+        id: created.id,
+        tableNumber: created.tableNumber,
+        displayName: created.displayName,
+        status: created.status,
+        tokenActive: created.tokenActive,
+        createdAt: created.createdAt.toISOString(),
+      },
+      publicToken: token,
+    },
+    201,
+  );
 });
 
 ownerRoutes.patch('/tables/:id', async (c) => {
   requireRole(c, ['OWNER', 'MANAGER']);
   const body = await jsonBody(c, tableUpdateSchema);
-  const current = await db.diningTable.findFirst({ where: { id: c.req.param('id'), tenantId: tenant(c) } });
-  if (!current) throw notFound('Table not found');
-  const updated = await db.diningTable.update({ where: { id: current.id }, data: body });
+  const updated = await db.$transaction(async (tx) => {
+    const current = await tx.diningTable.findFirst({ where: { id: c.req.param('id'), tenantId: tenant(c) } });
+    if (!current) throw notFound('Table not found');
+    const row = await tx.diningTable.update({ where: { id: current.id }, data: body });
+    await audit(tx, {
+      tenantId: tenant(c),
+      actorUserId: c.get('userId'),
+      actorLabel: c.get('actorLabel'),
+      action: 'TABLE_UPDATED',
+      entityType: 'DINING_TABLE',
+      entityId: row.id,
+      before: { tableNumber: current.tableNumber, displayName: current.displayName },
+      after: { tableNumber: row.tableNumber, displayName: row.displayName },
+      requestId: c.get('requestId'),
+    });
+    return row;
+  });
   return c.json({ table: updated });
 });
 
@@ -164,13 +191,26 @@ ownerRoutes.get('/categories', async (c) => {
 ownerRoutes.post('/categories', async (c) => {
   requireRole(c, ['OWNER', 'MANAGER']);
   const body = await jsonBody(c, categorySchema);
-  const created = await db.menuCategory.create({
-    data: {
+  const created = await db.$transaction(async (tx) => {
+    const row = await tx.menuCategory.create({
+      data: {
+        tenantId: tenant(c),
+        name: body.name,
+        sortOrder: body.sortOrder ?? 0,
+        isActive: body.isActive ?? true,
+      },
+    });
+    await audit(tx, {
       tenantId: tenant(c),
-      name: body.name,
-      sortOrder: body.sortOrder ?? 0,
-      isActive: body.isActive ?? true,
-    },
+      actorUserId: c.get('userId'),
+      actorLabel: c.get('actorLabel'),
+      action: 'CATEGORY_CREATED',
+      entityType: 'MENU_CATEGORY',
+      entityId: row.id,
+      after: { name: row.name, sortOrder: row.sortOrder },
+      requestId: c.get('requestId'),
+    });
+    return row;
   });
   return c.json({ category: created }, 201);
 });
@@ -178,9 +218,24 @@ ownerRoutes.post('/categories', async (c) => {
 ownerRoutes.patch('/categories/:id', async (c) => {
   requireRole(c, ['OWNER', 'MANAGER']);
   const body = await jsonBody(c, categorySchema.partial());
-  const current = await db.menuCategory.findFirst({ where: { id: c.req.param('id'), tenantId: tenant(c) } });
-  if (!current) throw notFound('Category not found');
-  return c.json({ category: await db.menuCategory.update({ where: { id: current.id }, data: body }) });
+  const updated = await db.$transaction(async (tx) => {
+    const current = await tx.menuCategory.findFirst({ where: { id: c.req.param('id'), tenantId: tenant(c) } });
+    if (!current) throw notFound('Category not found');
+    const row = await tx.menuCategory.update({ where: { id: current.id }, data: body });
+    await audit(tx, {
+      tenantId: tenant(c),
+      actorUserId: c.get('userId'),
+      actorLabel: c.get('actorLabel'),
+      action: 'CATEGORY_UPDATED',
+      entityType: 'MENU_CATEGORY',
+      entityId: row.id,
+      before: { name: current.name, isActive: current.isActive, sortOrder: current.sortOrder },
+      after: { name: row.name, isActive: row.isActive, sortOrder: row.sortOrder },
+      requestId: c.get('requestId'),
+    });
+    return row;
+  });
+  return c.json({ category: updated });
 });
 
 // ---- Menu items ----
@@ -189,17 +244,30 @@ ownerRoutes.post('/menu-items', async (c) => {
   const body = await jsonBody(c, menuItemSchema);
   const category = await db.menuCategory.findFirst({ where: { id: body.categoryId, tenantId: tenant(c) } });
   if (!category) throw badRequest('Category not found in this tenant');
-  const created = await db.menuItem.create({
-    data: {
+  const created = await db.$transaction(async (tx) => {
+    const row = await tx.menuItem.create({
+      data: {
+        tenantId: tenant(c),
+        categoryId: category.id,
+        name: body.name,
+        description: body.description ?? null,
+        price: body.price,
+        isAvailable: body.isAvailable ?? true,
+        station: body.station ?? 'DEFAULT',
+        imageUrl: body.imageUrl ?? null,
+      },
+    });
+    await audit(tx, {
       tenantId: tenant(c),
-      categoryId: category.id,
-      name: body.name,
-      description: body.description ?? null,
-      price: body.price,
-      isAvailable: body.isAvailable ?? true,
-      station: body.station ?? 'DEFAULT',
-      imageUrl: body.imageUrl ?? null,
-    },
+      actorUserId: c.get('userId'),
+      actorLabel: c.get('actorLabel'),
+      action: 'MENU_ITEM_CREATED',
+      entityType: 'MENU_ITEM',
+      entityId: row.id,
+      after: { name: row.name, price: row.price, categoryId: row.categoryId },
+      requestId: c.get('requestId'),
+    });
+    return row;
   });
   return c.json({ item: created }, 201);
 });
@@ -207,23 +275,26 @@ ownerRoutes.post('/menu-items', async (c) => {
 ownerRoutes.patch('/menu-items/:id', async (c) => {
   requireRole(c, ['OWNER', 'MANAGER']);
   const body = await jsonBody(c, menuItemUpdateSchema);
-  const current = await db.menuItem.findFirst({ where: { id: c.req.param('id'), tenantId: tenant(c) } });
-  if (!current) throw notFound('Menu item not found');
-  if (body.categoryId) {
-    const category = await db.menuCategory.findFirst({ where: { id: body.categoryId, tenantId: tenant(c) } });
-    if (!category) throw badRequest('Category not found in this tenant');
-  }
-  const updated = await db.menuItem.update({ where: { id: current.id }, data: body });
-  await audit(db, {
-    tenantId: tenant(c),
-    actorUserId: c.get('userId'),
-    actorLabel: c.get('actorLabel'),
-    action: 'MENU_ITEM_UPDATED',
-    entityType: 'MENU_ITEM',
-    entityId: current.id,
-    before: { price: current.price, isAvailable: current.isAvailable, name: current.name },
-    after: { price: updated.price, isAvailable: updated.isAvailable, name: updated.name },
-    requestId: c.get('requestId'),
+  const updated = await db.$transaction(async (tx) => {
+    const current = await tx.menuItem.findFirst({ where: { id: c.req.param('id'), tenantId: tenant(c) } });
+    if (!current) throw notFound('Menu item not found');
+    if (body.categoryId) {
+      const category = await tx.menuCategory.findFirst({ where: { id: body.categoryId, tenantId: tenant(c) } });
+      if (!category) throw badRequest('Category not found in this tenant');
+    }
+    const row = await tx.menuItem.update({ where: { id: current.id }, data: body });
+    await audit(tx, {
+      tenantId: tenant(c),
+      actorUserId: c.get('userId'),
+      actorLabel: c.get('actorLabel'),
+      action: 'MENU_ITEM_UPDATED',
+      entityType: 'MENU_ITEM',
+      entityId: current.id,
+      before: { price: current.price, isAvailable: current.isAvailable, name: current.name },
+      after: { price: row.price, isAvailable: row.isAvailable, name: row.name },
+      requestId: c.get('requestId'),
+    });
+    return row;
   });
   return c.json({ item: updated });
 });
@@ -302,19 +373,22 @@ ownerRoutes.post('/members', async (c) => {
 ownerRoutes.patch('/members/:id', async (c) => {
   requireRole(c, ['OWNER']);
   const body = await jsonBody(c, memberUpdateSchema);
-  const current = await db.tenantMembership.findFirst({ where: { id: c.req.param('id'), tenantId: tenant(c) } });
-  if (!current) throw notFound('Member not found');
-  const updated = await db.tenantMembership.update({ where: { id: current.id }, data: body });
-  await audit(db, {
-    tenantId: tenant(c),
-    actorUserId: c.get('userId'),
-    actorLabel: c.get('actorLabel'),
-    action: 'MEMBER_UPDATED',
-    entityType: 'TENANT_MEMBERSHIP',
-    entityId: current.id,
-    before: { role: current.role, status: current.status },
-    after: { role: updated.role, status: updated.status },
-    requestId: c.get('requestId'),
+  const updated = await db.$transaction(async (tx) => {
+    const current = await tx.tenantMembership.findFirst({ where: { id: c.req.param('id'), tenantId: tenant(c) } });
+    if (!current) throw notFound('Member not found');
+    const row = await tx.tenantMembership.update({ where: { id: current.id }, data: body });
+    await audit(tx, {
+      tenantId: tenant(c),
+      actorUserId: c.get('userId'),
+      actorLabel: c.get('actorLabel'),
+      action: 'MEMBER_UPDATED',
+      entityType: 'TENANT_MEMBERSHIP',
+      entityId: current.id,
+      before: { role: current.role, status: current.status },
+      after: { role: row.role, status: row.status },
+      requestId: c.get('requestId'),
+    });
+    return row;
   });
   return c.json({ member: updated });
 });
@@ -334,34 +408,37 @@ ownerRoutes.get('/settings', async (c) => {
 ownerRoutes.patch('/settings', async (c) => {
   requireRole(c, ['OWNER', 'MANAGER']);
   const body = await jsonBody(c, settingsSchema);
-  const record = await db.tenant.findUnique({ where: { id: tenant(c) } });
-  if (!record) throw notFound('Tenant not found');
   if (body.timezone && !validateTimezone(body.timezone)) throw badRequest('Unknown timezone');
-  const existing = parseSettings(record.settings);
-  const merged: Record<string, unknown> = { ...existing };
-  for (const [key, value] of Object.entries(body)) {
-    if (value !== undefined && key in merged) merged[key] = value;
-  }
-  const updated = await db.tenant.update({
-    where: { id: record.id },
-    data: {
-      settings: JSON.stringify(merged),
-      ...(body.timezone ? { timezone: body.timezone } : {}),
-      ...(body.businessDayCutoffHour !== undefined
-        ? { businessDayCutoffHour: body.businessDayCutoffHour }
-        : {}),
-    },
-  });
-  await audit(db, {
-    tenantId: tenant(c),
-    actorUserId: c.get('userId'),
-    actorLabel: c.get('actorLabel'),
-    action: 'SETTINGS_UPDATED',
-    entityType: 'TENANT',
-    entityId: record.id,
-    before: { settings: record.settings, timezone: record.timezone },
-    after: { settings: updated.settings, timezone: updated.timezone },
-    requestId: c.get('requestId'),
+  const updated = await db.$transaction(async (tx) => {
+    const record = await tx.tenant.findUnique({ where: { id: tenant(c) } });
+    if (!record) throw notFound('Tenant not found');
+    const existing = parseSettings(record.settings);
+    const merged: Record<string, unknown> = { ...existing };
+    for (const [key, value] of Object.entries(body)) {
+      if (value !== undefined && key in merged) merged[key] = value;
+    }
+    const row = await tx.tenant.update({
+      where: { id: record.id },
+      data: {
+        settings: JSON.stringify(merged),
+        ...(body.timezone ? { timezone: body.timezone } : {}),
+        ...(body.businessDayCutoffHour !== undefined
+          ? { businessDayCutoffHour: body.businessDayCutoffHour }
+          : {}),
+      },
+    });
+    await audit(tx, {
+      tenantId: tenant(c),
+      actorUserId: c.get('userId'),
+      actorLabel: c.get('actorLabel'),
+      action: 'SETTINGS_UPDATED',
+      entityType: 'TENANT',
+      entityId: record.id,
+      before: { settings: record.settings, timezone: record.timezone },
+      after: { settings: row.settings, timezone: row.timezone },
+      requestId: c.get('requestId'),
+    });
+    return row;
   });
   return c.json({
     name: updated.name,

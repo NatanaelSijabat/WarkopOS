@@ -1,9 +1,11 @@
 import { Prisma } from '@prisma/client';
 import { Hono } from 'hono';
-import { logger } from 'hono/logger';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
 import { ZodError } from 'zod';
 import { db } from './db';
+import { validateEnv } from './lib/env';
+import { responseValidationMiddleware } from './lib/response-validation';
+import { openapiDocument } from './openapi';
 import { AppError } from './lib/errors';
 import { authMiddleware, csrfMiddleware, ownerGuard, requestIdMiddleware, type AppEnv } from './http';
 import { authRoutes } from './routes/auth';
@@ -12,16 +14,42 @@ import { staffRoutes } from './routes/staff';
 import { cashierRoutes } from './routes/cashier';
 import { ownerRoutes } from './routes/owner';
 
+validateEnv();
+
 export const app = new Hono<AppEnv>();
 
+function redactPath(path: string): string {
+  return path
+    .replace(/\/tables\/[A-Za-z0-9_-]{16,}/g, '/tables/[token]')
+    .replace(/\/orders\/[A-Za-z0-9_-]{16,}/g, '/orders/[token]');
+}
+
+if (process.env.NODE_ENV !== 'test') {
+  app.use('*', async (c, next) => {
+    const started = Date.now();
+    await next();
+    console.log(
+      JSON.stringify({
+        level: 'info',
+        method: c.req.method,
+        path: redactPath(c.req.path),
+        status: c.res.status,
+        ms: Date.now() - started,
+        requestId: c.get('requestId'),
+      }),
+    );
+  });
+}
+
 app.use('*', requestIdMiddleware);
+app.use('*', responseValidationMiddleware);
 app.use('/api/*', csrfMiddleware);
 app.use('/api/staff/*', authMiddleware);
 app.use('/api/cashier/*', authMiddleware);
 app.use('/api/owner/*', authMiddleware);
 app.use('/api/owner/*', ownerGuard);
 
-if (process.env.NODE_ENV !== 'test') app.use('*', logger());
+app.get('/openapi.json', (c) => c.json(openapiDocument));
 
 app.get('/health', async (c) => {
   try {

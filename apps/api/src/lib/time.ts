@@ -79,12 +79,3 @@ export function businessDateRange(
   const end = localMidnight(`${y}-${String(m).padStart(2, '0')}-${String(d + 1).padStart(2, '0')}`);
   return { start, end };
 }
-
-export function formatDateTime(iso: string | Date, timezone: string): string {
-  const date = typeof iso === 'string' ? new Date(iso) : iso;
-  return new Intl.DateTimeFormat('id-ID', {
-    timeZone: timezone,
-    dateStyle: 'medium',
-    timeStyle: 'short',
-  }).format(date);
-}

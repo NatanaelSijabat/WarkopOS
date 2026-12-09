@@ -1,9 +1,10 @@
 import { Hono } from 'hono';
-import type { MiddlewareHandler } from 'hono';
 import { audit } from '../audit';
 import { parseSettings } from '../config';
 import { db } from '../db';
-import { AppError, notFound } from '../lib/errors';
+import { notFound } from '../lib/errors';
+import { rateLimit } from '../lib/access';
+import { sha256 } from '../lib/crypto';
 import { jsonBody, type AppEnv } from '../http';
 import { createOrderSchema } from '../schemas';
 import { createOrder } from '../services/orders';
@@ -18,23 +19,12 @@ function requireToken(token: string | undefined): string {
   return token;
 }
 
-const buckets = new Map<string, { count: number; resetAt: number }>();
-const publicRateLimit: MiddlewareHandler<AppEnv> = async (c, next) => {
-  const key = `${c.req.path}:${c.req.header('x-forwarded-for') ?? c.req.header('host') ?? 'unknown'}`;
-  const now = Date.now();
-  const bucket = buckets.get(key);
-  if (!bucket || bucket.resetAt < now) {
-    buckets.set(key, { count: 1, resetAt: now + 60_000 });
-  } else if (bucket.count >= 20) {
-    throw new AppError(429, 'RATE_LIMITED', 'Too many requests');
-  } else {
-    bucket.count += 1;
-  }
-  if (buckets.size > 5000) buckets.clear();
-  await next();
-};
+const menuLimit = rateLimit({ keyPrefix: 'public-menu', limit: 120, windowMs: 60_000 });
+const orderLimit = rateLimit({ keyPrefix: 'public-order', limit: 30, windowMs: 60_000 });
+const statusLimit = rateLimit({ keyPrefix: 'public-status', limit: 120, windowMs: 60_000 });
+const waiterLimit = rateLimit({ keyPrefix: 'public-waiter', limit: 20, windowMs: 60_000 });
 
-publicRoutes.get('/tables/:token/menu', async (c) => {
+publicRoutes.get('/tables/:token/menu', menuLimit, async (c) => {
   const token = requireToken(c.req.param('token'));
   const table = await findTableByPublicToken(db, token);
   if (!table || !table.tokenActive) throw notFound('Invalid table link');
@@ -55,7 +45,6 @@ publicRoutes.get('/tables/:token/menu', async (c) => {
 
   return c.json({
     table: {
-      id: table.id,
       tableNumber: table.tableNumber,
       displayName: table.displayName,
     },
@@ -82,7 +71,7 @@ publicRoutes.get('/tables/:token/menu', async (c) => {
   });
 });
 
-publicRoutes.post('/tables/:token/orders', publicRateLimit, async (c) => {
+publicRoutes.post('/tables/:token/orders', orderLimit, async (c) => {
   const token = requireToken(c.req.param('token'));
   const table = await findTableByPublicToken(db, token);
   if (!table || !table.tokenActive) throw notFound('Invalid table link');
@@ -101,30 +90,28 @@ publicRoutes.post('/tables/:token/orders', publicRateLimit, async (c) => {
   return c.json(
     {
       order: {
-        id: result.order.id,
         orderNumber: result.order.orderNumber,
         status: result.order.status,
         total: result.order.total,
         table: result.order.tableSession.table.displayName,
       },
-      // Returned once. Only the hash is stored.
-      statusToken: result.publicOrderToken ?? undefined,
+      // Deterministic capability token; regenerated on idempotent retries.
+      statusToken: result.statusToken,
       created: result.created,
     },
     201,
   );
 });
 
-publicRoutes.get('/orders/:token', async (c) => {
+publicRoutes.get('/orders/:token', statusLimit, async (c) => {
   const token = requireToken(c.req.param('token'));
   const order = await db.order.findUnique({
-    where: { publicOrderTokenHash: hashToken(token) },
-    include: { items: true, tableSession: { include: { table: true } } },
+    where: { publicOrderTokenHash: sha256(token) },
+    include: { items: true, tableSession: { include: { table: true, tenant: true } } },
   });
   if (!order) throw notFound('Order not found');
   return c.json({
     order: {
-      id: order.id,
       orderNumber: order.orderNumber,
       status: order.status,
       notes: order.notes,
@@ -138,10 +125,11 @@ publicRoutes.get('/orders/:token', async (c) => {
         lineTotal: item.lineTotal,
       })),
     },
+    businessTimezone: order.tableSession.tenant.timezone,
   });
 });
 
-publicRoutes.post('/tables/:token/call-waiter', publicRateLimit, async (c) => {
+publicRoutes.post('/tables/:token/call-waiter', waiterLimit, async (c) => {
   const token = requireToken(c.req.param('token'));
   const table = await findTableByPublicToken(db, token);
   if (!table || !table.tokenActive) throw notFound('Invalid table link');
@@ -149,25 +137,19 @@ publicRoutes.post('/tables/:token/call-waiter', publicRateLimit, async (c) => {
     where: { tenantId: table.tenantId, tableId: table.id, status: 'OPEN' },
     orderBy: { openedAt: 'desc' },
   });
-  const call = await db.waiterCall.create({
-    data: {
+  await db.$transaction(async (tx) => {
+    const call = await tx.waiterCall.create({
+      data: { tenantId: table.tenantId, tableId: table.id, tableSessionId: session?.id ?? null },
+    });
+    await tx.diningTable.update({ where: { id: table.id }, data: { status: 'NEEDS_ATTENTION' } });
+    await audit(tx, {
       tenantId: table.tenantId,
-      tableId: table.id,
-      tableSessionId: session?.id ?? null,
-      note: null,
-    },
+      actorLabel: `Customer @ ${table.displayName}`,
+      action: 'WAITER_CALLED',
+      entityType: 'WAITER_CALL',
+      entityId: call.id,
+      requestId: c.get('requestId'),
+    });
   });
-  await db.diningTable.update({ where: { id: table.id }, data: { status: 'NEEDS_ATTENTION' } });
-  await audit(db, {
-    tenantId: table.tenantId,
-    actorLabel: `Customer @ ${table.displayName}`,
-    action: 'WAITER_CALLED',
-    entityType: 'WAITER_CALL',
-    entityId: call.id,
-    requestId: c.get('requestId'),
-  });
-  return c.json({ ok: true, callId: call.id }, 201);
+  return c.json({ ok: true }, 201);
 });
-
-// Imported late to keep hash usage explicit in this module.
-import { sha256 as hashToken } from '../lib/crypto';

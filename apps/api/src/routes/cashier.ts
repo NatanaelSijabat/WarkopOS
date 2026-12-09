@@ -20,6 +20,7 @@ function actor(c: Context<AppEnv>) {
 }
 
 cashierRoutes.get('/bills', async (c) => {
+  requireRole(c, ['OWNER', 'MANAGER', 'CASHIER']);
   const sessions = await db.tableSession.findMany({
     where: { tenantId: c.get('tenantId'), status: 'OPEN' },
     include: {
@@ -46,11 +47,13 @@ cashierRoutes.get('/bills', async (c) => {
 });
 
 cashierRoutes.get('/bills/:sessionId', async (c) => {
+  requireRole(c, ['OWNER', 'MANAGER', 'CASHIER']);
   const bill = await getBill(c.get('tenantId'), c.req.param('sessionId'));
   return c.json({ bill });
 });
 
 cashierRoutes.get('/qris', async (c) => {
+  requireRole(c, ['OWNER', 'MANAGER', 'CASHIER']);
   return c.json(await qrisInstructions(c.get('tenantId')));
 });
 
@@ -93,6 +96,7 @@ cashierRoutes.post('/payments/:id/reject', async (c) => {
 });
 
 cashierRoutes.get('/payments', async (c) => {
+  requireRole(c, ['OWNER', 'MANAGER', 'CASHIER']);
   const { sessionId } = query(c, z.object({ sessionId: z.string().min(1).optional() }));
   const payments = await db.payment.findMany({
     where: {
@@ -126,11 +130,13 @@ cashierRoutes.post('/sessions/:id/close', async (c) => {
 });
 
 cashierRoutes.get('/shifts/current', async (c) => {
+  requireRole(c, ['OWNER', 'MANAGER', 'CASHIER']);
   const shift = await currentShift(c.get('tenantId'));
   return c.json({ shift });
 });
 
 cashierRoutes.get('/shifts', async (c) => {
+  requireRole(c, ['OWNER', 'MANAGER', 'CASHIER']);
   return c.json({ shifts: await listShifts(c.get('tenantId')) });
 });
 

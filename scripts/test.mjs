@@ -7,4 +7,5 @@ const run = (command, args) => {
 };
 
 run('npx', ['prisma', 'db', 'push', '--schema', 'apps/api/prisma/schema.prisma', '--skip-generate']);
+run('node', ['scripts/db-constraints.mjs']);
 run('bun', ['test', 'apps/api/tests']);

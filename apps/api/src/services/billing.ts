@@ -1,5 +1,6 @@
 import { db } from '../db';
 import { notFound } from '../lib/errors';
+import { computeBillTotals } from '../lib/billing-core';
 
 /** Server-authoritative bill for a table session. Cancelled orders are excluded. */
 export async function getBill(tenantId: string, sessionId: string) {
@@ -17,14 +18,7 @@ export async function getBill(tenantId: string, sessionId: string) {
   });
   if (!session) throw notFound('Session not found');
 
-  const total = session.orders.reduce((sum, order) => sum + order.subtotal + order.adjustmentTotal, 0);
-  const paid = session.payments
-    .filter((p) => p.status === 'PAID')
-    .reduce((sum, p) => sum + p.amount, 0);
-  const pending = session.payments
-    .filter((p) => p.status === 'PENDING_VERIFICATION')
-    .reduce((sum, p) => sum + p.amount, 0);
-  const balance = Math.max(0, total - paid);
+  const totals = computeBillTotals(session.orders, session.payments);
 
   return {
     sessionId: session.id,
@@ -50,7 +44,6 @@ export async function getBill(tenantId: string, sessionId: string) {
         id: item.id,
         name: item.itemNameSnapshot,
         quantity: item.quantity,
-        unitPrice: item.unitPriceSnapshot,
         notes: item.notes,
         lineTotal: item.lineTotal,
       })),
@@ -66,10 +59,7 @@ export async function getBill(tenantId: string, sessionId: string) {
       note: payment.note,
       createdAt: payment.createdAt.toISOString(),
     })),
-    total,
-    paid,
-    pending,
-    balance,
+    ...totals,
   };
 }
 

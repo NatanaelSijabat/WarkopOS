@@ -8,9 +8,6 @@ interface Settings {
   name: string;
   timezone: string;
   businessDayCutoffHour: number;
-  singleOpenSessionPerTable: boolean;
-  allowOrderBeforeAcceptance: boolean;
-  allowSplitPayment: boolean;
   requireOrderServedBeforeSessionClose: boolean;
   qrisMerchantName: string;
   qrisStaticPayload: string;
@@ -59,8 +56,6 @@ export default function SettingsPage() {
               Simpan batas hari
             </button>
           </div>
-          <Toggle label="Satu sesi aktif per meja" checked={settings.singleOpenSessionPerTable}
-            onChange={(value) => { setSettings({ ...settings, singleOpenSessionPerTable: value }); void save({ singleOpenSessionPerTable: value }); }} />
           <Toggle label="Wajib tersaji sebelum sesi ditutup" checked={settings.requireOrderServedBeforeSessionClose}
             onChange={(value) => { setSettings({ ...settings, requireOrderServedBeforeSessionClose: value }); void save({ requireOrderServedBeforeSessionClose: value }); }} />
         </section>

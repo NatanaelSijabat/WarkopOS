@@ -3,21 +3,35 @@ import { canVerifyPayment, parseSettings, type Role } from '../config';
 import { audit } from '../audit';
 import { db, type Tx } from '../db';
 import { badRequest, conflict, forbidden, notFound } from '../lib/errors';
+import { computeBillTotals, type BillTotals } from '../lib/billing-core';
+import { payloadHash } from '../lib/idempotency';
 import type { ActorContext } from './orders';
 import { getBill } from './billing';
 
-async function balanceInTx(tx: Tx, tenantId: string, sessionId: string): Promise<number> {
+const isSqlite = (process.env.DATABASE_URL ?? 'file:./dev.db').startsWith('file:');
+
+async function totalsInTx(
+  tx: Tx,
+  tenantId: string,
+  sessionId: string,
+  requireOpen: boolean,
+): Promise<{ sessionStatus: string; totals: BillTotals }> {
   const session = await tx.tableSession.findFirst({
-    where: { id: sessionId, tenantId, status: 'OPEN' },
+    where: { id: sessionId, tenantId },
     include: {
       orders: { where: { status: { not: 'CANCELLED' } }, select: { subtotal: true, adjustmentTotal: true } },
-      payments: { where: { status: 'PAID' }, select: { amount: true } },
+      payments: { select: { status: true, amount: true } },
     },
   });
   if (!session) throw notFound('Open session not found');
-  const total = session.orders.reduce((s, o) => s + o.subtotal + o.adjustmentTotal, 0);
-  const paid = session.payments.reduce((s, p) => s + p.amount, 0);
-  return Math.max(0, total - paid);
+  if (requireOpen && session.status !== 'OPEN') throw conflict('Session is closed');
+  return { sessionStatus: session.status, totals: computeBillTotals(session.orders, session.payments) };
+}
+
+/** Locks the session row on PostgreSQL. SQLite serializes writes in its transaction. */
+async function lockSession(tx: Tx, tenantId: string, sessionId: string): Promise<void> {
+  if (isSqlite) return;
+  await tx.$queryRaw`SELECT "id" FROM "TableSession" WHERE "id" = ${sessionId} AND "tenantId" = ${tenantId} FOR UPDATE`;
 }
 
 export interface CreatePaymentInput extends ActorContext {
@@ -29,7 +43,18 @@ export interface CreatePaymentInput extends ActorContext {
   idempotencyKey: string;
 }
 
+function paymentPayload(input: CreatePaymentInput) {
+  return {
+    sessionId: input.sessionId,
+    method: input.method,
+    amountTendered: input.amountTendered ?? null,
+    externalReference: input.externalReference ?? null,
+    note: input.note ?? null,
+  };
+}
+
 export async function createPayment(input: CreatePaymentInput) {
+  const hash = payloadHash(paymentPayload(input));
   const existing = await db.payment.findUnique({
     where: {
       tenantId_idempotencyKey: {
@@ -38,7 +63,12 @@ export async function createPayment(input: CreatePaymentInput) {
       },
     },
   });
-  if (existing) return { payment: existing, created: false };
+  if (existing) {
+    if (existing.idempotencyPayloadHash && existing.idempotencyPayloadHash !== hash) {
+      throw conflict('Idempotency key was reused with a different payment payload');
+    }
+    return { payment: existing, created: false };
+  }
 
   try {
     return await db.$transaction(async (tx) => {
@@ -50,7 +80,14 @@ export async function createPayment(input: CreatePaymentInput) {
           },
         },
       });
-      if (duplicate) return { payment: duplicate, created: false };
+      if (duplicate) {
+        if (duplicate.idempotencyPayloadHash && duplicate.idempotencyPayloadHash !== hash) {
+          throw conflict('Idempotency key was reused with a different payment payload');
+        }
+        return { payment: duplicate, created: false };
+      }
+
+      await lockSession(tx, input.tenantId, input.sessionId);
 
       const pending = await tx.payment.findFirst({
         where: {
@@ -61,7 +98,9 @@ export async function createPayment(input: CreatePaymentInput) {
       });
       if (pending) throw conflict('A QRIS payment is already awaiting verification');
 
-      const amount = await balanceInTx(tx, input.tenantId, input.sessionId);
+      const { totals } = await totalsInTx(tx, input.tenantId, input.sessionId, true);
+      if (totals.overage > 0) throw conflict('Bill has an overpayment that requires an audited refund');
+      const amount = totals.balance;
       if (amount <= 0) throw conflict('Bill has no outstanding balance');
 
       let amountTendered: number | null = null;
@@ -94,6 +133,7 @@ export async function createPayment(input: CreatePaymentInput) {
           externalReference: input.externalReference?.trim() || null,
           note: input.note?.trim() || null,
           idempotencyKey: input.idempotencyKey,
+          idempotencyPayloadHash: hash,
         },
       });
 
@@ -144,6 +184,19 @@ export async function verifyPayment(
     if (payment.status !== 'PENDING_VERIFICATION') {
       throw conflict(`Payment cannot be verified from ${payment.status}`);
     }
+
+    await lockSession(tx, input.tenantId, payment.tableSessionId);
+    const { sessionStatus, totals } = await totalsInTx(
+      tx,
+      input.tenantId,
+      payment.tableSessionId,
+      false,
+    );
+    if (sessionStatus !== 'OPEN') throw conflict('Session is closed; payment cannot be verified');
+    if (totals.overage > 0 || payment.amount > totals.balance) {
+      throw conflict('Bill changed after payment was created; recheck the bill before verifying');
+    }
+
     const verified = await tx.payment.update({
       where: { id: payment.id },
       data: {
@@ -160,7 +213,7 @@ export async function verifyPayment(
       entityType: 'PAYMENT',
       entityId: payment.id,
       before: { status: payment.status },
-      after: { status: 'PAID', amount: payment.amount },
+      after: { status: 'PAID', amount: payment.amount, balanceAfter: totals.balance - payment.amount },
       reason: input.reason,
       requestId: input.requestId,
     });
@@ -212,19 +265,15 @@ export async function qrisInstructions(tenantId: string) {
   };
 }
 
-export async function closeSession(
-  input: ActorContext & { sessionId: string; role: Role },
-) {
+export async function closeSession(input: ActorContext & { sessionId: string; role: Role }) {
   if (!canVerifyPayment(input.role)) throw forbidden();
   return db.$transaction(async (tx) => {
     const tenant = await tx.tenant.findUnique({ where: { id: input.tenantId } });
     const settings = parseSettings(tenant?.settings);
-    const balance = await balanceInTx(tx, input.tenantId, input.sessionId);
-    if (balance > 0) throw conflict('Bill still has an outstanding balance');
-    const session = await tx.tableSession.findFirst({
-      where: { id: input.sessionId, tenantId: input.tenantId },
-    });
-    if (!session || session.status !== 'OPEN') throw notFound('Open session not found');
+    const { sessionStatus, totals } = await totalsInTx(tx, input.tenantId, input.sessionId, false);
+    if (sessionStatus !== 'OPEN') throw notFound('Open session not found');
+    if (totals.overage > 0) throw conflict('Bill has an overpayment that requires an audited refund');
+    if (totals.balance > 0) throw conflict('Bill still has an outstanding balance');
     if (settings.requireOrderServedBeforeSessionClose) {
       const active = await tx.order.count({
         where: {
@@ -236,11 +285,11 @@ export async function closeSession(
       if (active > 0) throw conflict('Orders are still being prepared');
     }
     const closed = await tx.tableSession.update({
-      where: { id: session.id },
+      where: { id: input.sessionId },
       data: { status: 'CLOSED', closedAt: new Date(), closedByUserId: input.actorUserId },
     });
     await tx.diningTable.update({
-      where: { id: session.tableId },
+      where: { id: closed.tableId },
       data: { status: 'AVAILABLE' },
     });
     await audit(tx, {
@@ -249,7 +298,7 @@ export async function closeSession(
       actorLabel: input.actorLabel,
       action: 'SESSION_CLOSED',
       entityType: 'TABLE_SESSION',
-      entityId: session.id,
+      entityId: closed.id,
       before: { status: 'OPEN' },
       after: { status: 'CLOSED' },
       requestId: input.requestId,
@@ -258,5 +307,4 @@ export async function closeSession(
   });
 }
 
-/** Exposes bill helper for route composition. */
 export { getBill };

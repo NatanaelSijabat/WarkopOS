@@ -147,3 +147,56 @@ A real defect was found and fixed during testing: cashiers could initially read 
 ## 9. Next implementation task
 
 Phase E continuation: add browser-level E2E coverage for customer → waiter → kitchen → cashier → owner, then prepare a PostgreSQL migration/backup-restore plan. Both remain local-only until the founder approves; pilot launch remains **BLOCKED** on owner permission and discovery.
+
+---
+
+## 11. Remediation Sprint 1/2/3 (2026-12-09)
+
+All three sprints from the remediation directive were implemented locally. No deployment, push, Git-history change, production access, or purchase occurred.
+
+### Finding-by-finding status
+
+| Finding | Status | Implementation / test evidence |
+|---|---|---|
+| H-1 | IMPLEMENTED, TESTED | `apps/api/src/routes/auth.ts`: trusted-IP + normalized email throttling, progressive backoff, uniform 401 for unknown/inactive/bad password, dummy scrypt verification, demo-email rejection in production, expired-session cleanup. Tests: backoff, identical messages, reset after success. |
+| H-2 | IMPLEMENTED, TESTED | `apps/api/src/services/orders.ts`: cancellation blocked when session has PAID or PENDING_VERIFICATION payments; no refund flow invented. `apps/api/src/services/payments.ts`: `closeSession` rejects overage. Tests: cancel after cash, cancel while QRIS pending. |
+| M-7 | IMPLEMENTED, TESTED | `verifyPayment` re-locks session and rechecks authoritative totals; rejects stale bill state. Test: verification after simulated cancellation returns 409. |
+| H-3 | IMPLEMENTED, TESTED | Partial unique index on pending payments (`migration.sql`) + `FOR UPDATE` lock path for PostgreSQL + tenant/idempotency checks. Test: concurrent QRIS creation → one 201, one 409. |
+| M-5 | IMPLEMENTED, TESTED | Partial unique indexes for one OPEN session/table and one OPEN shift/tenant; create races reconciled in `sessions.ts` / `shifts.ts`. Tests: concurrent orders → one session; concurrent shift opens → one winner. |
+| M-6 | IMPLEMENTED, TESTED | `Order.version` precondition via `updateMany` in `changeOrderStatus`. Test: concurrent transitions keep monotonic version/audit. |
+| H-4 | IMPLEMENTED, TESTED | `reports.ts` uses `tenant.timezone`; web `dateTime/today` use tenant timezone set by `AppShell` and customer menu. Tests: Jakarta vs UTC boundary, report timezone. |
+| M-1 | IMPLEMENTED | `lib/access.ts`: `TRUST_PROXY`-gated `X-Forwarded-For`; rate limits on menu, orders, status, waiter calls, login. |
+| M-2 / L-3 | IMPLEMENTED | Public responses no longer expose internal table/order IDs; owner table-create response no longer leaks `publicTokenHash`. |
+| M-3 | IMPLEMENTED, TESTED | Role guards added to all cashier/staff read routes. Test: kitchen/waiter denied financial reads. |
+| M-4 | IMPLEMENTED, TESTED | Admin writes and audit rows now share transactions; audit added for table/category/menu-item create/update and waiter calls. Test: menu price change audit snapshot. |
+| M-8 | IMPLEMENTED, TESTED | Payload hashes for order/payment idempotency; deterministic HMAC-derived status token regenerated on retry. Tests: same-key/same-payload retry, same-key/different-payload 409 for both orders and payments. |
+| M-9 | IMPLEMENTED | Customer page restores prior order-status link from localStorage with explicit clear action. |
+| M-10 | IMPLEMENTED | `hono/logger` replaced by structured logger that redacts table and order capability tokens from paths. |
+| M-11 | IMPLEMENTED | Double-submit CSRF cookie + `x-csrf-token` header for all unsafe authenticated requests; Origin check retained. Frontend sends header automatically. |
+| M-12 | IMPLEMENTED | Demo seed refuses to run unless `ALLOW_DEMO_SEED=1` and `NODE_ENV !== 'production'`; `npm run db:seed` wrapper supplies the flag locally. |
+| M-13 | IMPLEMENTED (partial) | `GET /openapi.json` contract and runtime response validation for login, public menu/order status, cashier bills, sales report, audit. Other endpoints are not response-validated. |
+| L-1 | IMPLEMENTED | Removed inert settings (`singleOpenSessionPerTable`, `allowOrderBeforeAcceptance`, `allowSplitPayment`), unused helpers and UI toggles. |
+| L-2 | IMPLEMENTED | Report `transactionCount` now counts payments; UI label changed to “Pembayaran”. |
+| L-4 | IMPLEMENTED | `apps/web/lib/api.ts` guards JSON parsing and raises `INVALID_RESPONSE`. |
+| L-5 | IMPLEMENTED, TESTED | Expired session cleanup on login; `POST /auth/change-password` revokes all sessions. Test: old session 401 after change. |
+| L-9 | IMPLEMENTED | `lib/env.ts` startup validation for DATABASE_URL, production secret length, demo seed flag, TRUST_PROXY range, timezone. |
+
+### Commands and actual results (remediation)
+
+| Command | Result |
+|---|---|
+| `npx prisma generate --schema apps/api/prisma/schema.prisma` | exit 0; client regenerated with `version` and payload-hash fields |
+| `DATABASE_URL=file:./dev.db npx prisma db push --schema … --skip-generate` | in sync, exit 0 (no data loss; new fields have defaults) |
+| `node scripts/db-constraints.mjs` (dev.db and test.db) | “Applied 3 integrity constraints”, exit 0 |
+| `npm run typecheck` | no errors, exit 0 |
+| `npm test` | `bun test`: **30 pass, 0 fail, 116 expect() calls**; Prisma schema in sync; constraints applied |
+| `npm run build` | Next.js production build succeeded; 15 routes generated |
+
+### Remaining risks / blockers
+
+- PostgreSQL-specific `SELECT … FOR UPDATE` path is implemented but **NOT TESTED**; no PostgreSQL service was available. SQLite concurrency tests exercise request-level races only.
+- No browser-driven E2E test; CSRF/template changes were verified via API integration tests and production build, not clicked in a browser.
+- Refund/void flow remains deliberately unimplemented; cancellation is blocked whenever money is recorded or pending.
+- Response validation covers only the listed critical endpoints, not the full contract.
+- Backup/restore, monitoring, owner/staff acceptance, pilot agreement, and discovery validation remain BLOCKED.
+- Demo data in the local `dev.db` predates this sprint and still contains development-only credentials; never use it outside local development.

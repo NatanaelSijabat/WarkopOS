@@ -156,6 +156,8 @@ model Order {
   createdByUserId      String?
   publicOrderTokenHash String      @unique
   idempotencyKey       String
+  idempotencyPayloadHash String      @default("")
+  version              Int         @default(0)
   createdAt            DateTime    @default(now())
   updatedAt            DateTime    @updatedAt
   tenant               Tenant      @relation(fields: [tenantId], references: [id])
@@ -200,6 +202,7 @@ model Payment {
   externalReference   String?
   note                String?
   idempotencyKey      String
+  idempotencyPayloadHash String   @default("")
   createdAt           DateTime  @default(now())
   tenant              Tenant    @relation(fields: [tenantId], references: [id])
   tableSession        TableSession @relation(fields: [tableSessionId], references: [id])

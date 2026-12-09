@@ -1,5 +1,7 @@
+import { Prisma } from '@prisma/client';
 import { audit } from '../audit';
 import { db, type Tx } from '../db';
+import { computeBillTotals } from '../lib/billing-core';
 import { conflict, notFound } from '../lib/errors';
 import type { Role } from '../config';
 import type { ActorContext } from './orders';
@@ -15,12 +17,14 @@ async function unsettledSessions(tx: Tx, tenantId: string) {
   });
   return sessions
     .map((session) => {
-      const total = session.orders.reduce((s, o) => s + o.subtotal + o.adjustmentTotal, 0);
-      const paid = session.payments.reduce((s, p) => s + p.amount, 0);
+      const { balance } = computeBillTotals(
+        session.orders,
+        session.payments.map((payment) => ({ status: 'PAID', amount: payment.amount })),
+      );
       return {
         sessionId: session.id,
         table: session.table.displayName || session.table.tableNumber,
-        balance: Math.max(0, total - paid),
+        balance,
       };
     })
     .filter((session) => session.balance > 0);
@@ -34,14 +38,22 @@ export async function openShift(input: ActorContext & { openingCash: number; rol
   return db.$transaction(async (tx) => {
     const open = await tx.shift.findFirst({ where: { tenantId: input.tenantId, status: 'OPEN' } });
     if (open) throw conflict('A shift is already open');
-    const shift = await tx.shift.create({
-      data: {
-        tenantId: input.tenantId,
-        cashierUserId: input.actorUserId ?? '',
-        status: 'OPEN',
-        openingCash: input.openingCash,
-      },
-    });
+    let shift: Awaited<ReturnType<typeof tx.shift.create>>;
+    try {
+      shift = await tx.shift.create({
+        data: {
+          tenantId: input.tenantId,
+          cashierUserId: input.actorUserId ?? '',
+          status: 'OPEN',
+          openingCash: input.openingCash,
+        },
+      });
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+        throw conflict('A shift is already open');
+      }
+      throw error;
+    }
     await audit(tx, {
       tenantId: input.tenantId,
       actorUserId: input.actorUserId,

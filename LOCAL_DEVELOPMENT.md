@@ -26,7 +26,7 @@ Open http://localhost:3000.
 
 ```powershell
 npm run typecheck     # TypeScript strict, API + web
-npm test              # creates test.db, runs 14 integration tests
+npm test              # creates test.db, applies integrity constraints, runs 30 integration tests
 npm run build         # production Next.js build
 ```
 
@@ -41,14 +41,17 @@ npm run build         # production Next.js build
 | Payments | Cash recorded PAID with change; static QRIS always PENDING until cashier verifies | IMPLEMENTED |
 | Idempotency | Unique `(tenant_id, idempotency_key)` on orders and payments | IMPLEMENTED |
 | Audit | AuditLog written in the same transaction as financial/privileged changes | IMPLEMENTED |
-| Time | UTC storage, Asia/Jakarta default business rendering, configurable cutoff | IMPLEMENTED (unvalidated default) |
+| Time | UTC storage; tenant-configured timezone used in reports and UI; configurable cutoff | IMPLEMENTED (default timezone still unvalidated) |
 | Realtime | 5–8 second polling with authoritative refetch | IMPLEMENTED |
 | Offline | Not supported; UI shows retry/error states | IMPLEMENTED (no offline claim) |
+| CSRF | Double-submit cookie/header + Origin check; web client sends the header automatically | IMPLEMENTED |
+| Concurrency | Partial unique indexes for OPEN session/shift and pending payment; versioned order transitions | IMPLEMENTED on SQLite; PostgreSQL lock path not exercised locally |
 
 ## Deliberately deferred / unvalidated
 
-- Split bills and partial payments (`allowSplitPayment` is stored but unused).
+- Split bills and partial payments; cancellation after any recorded/pending payment is blocked until an audited refund flow is designed and approved.
 - Automated QRIS confirmation; screenshots are never authoritative.
 - Inventory, payroll, loyalty, delivery, accounting, multi-branch analytics.
 - Production hosting, backup/restore rehearsal, owner/staff acceptance, pilot agreement.
-- `allowOrderBeforeAcceptance` is stored as a setting but not wired to a different workflow; acceptance is always available to staff.
+- `TRUST_PROXY` must stay 0 unless deployed behind a proxy that overwrites `X-Forwarded-For`.
+- Demo seed is refused unless `ALLOW_DEMO_SEED=1` and `NODE_ENV !== 'production'`; use `npm run db:seed` only.

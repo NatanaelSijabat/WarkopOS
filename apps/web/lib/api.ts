@@ -9,17 +9,30 @@ export class ApiError extends Error {
   }
 }
 
+function csrfToken(): string {
+  if (typeof document === 'undefined') return '';
+  const match = document.cookie.match(/(?:^|;\s*)warkop_csrf=([^;]+)/);
+  return match?.[1] ?? '';
+}
+
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(`/api${path}`, {
-    ...init,
-    credentials: 'same-origin',
-    headers: {
-      ...(init?.body ? { 'Content-Type': 'application/json' } : {}),
-      ...init?.headers,
-    },
-  });
+  const method = init?.method ?? 'GET';
+  const headers: Record<string, string> = {
+    ...(init?.body ? { 'Content-Type': 'application/json' } : {}),
+    ...(init?.headers as Record<string, string> | undefined),
+  };
+  if (!['GET', 'HEAD', 'OPTIONS'].includes(method)) {
+    const token = csrfToken();
+    if (token) headers['x-csrf-token'] = token;
+  }
+  const response = await fetch(`/api${path}`, { ...init, credentials: 'same-origin', headers });
   const text = await response.text();
-  const payload: unknown = text ? JSON.parse(text) : {};
+  let payload: unknown;
+  try {
+    payload = text ? JSON.parse(text) : {};
+  } catch {
+    throw new ApiError(response.status, 'INVALID_RESPONSE', 'Server returned an unreadable response');
+  }
   if (!response.ok) {
     const envelope = payload as { error?: { code?: string; message?: string; details?: unknown } };
     throw new ApiError(
@@ -41,22 +54,30 @@ export function rupiah(value: number): string {
   return `Rp ${Math.round(value).toLocaleString('id-ID')}`;
 }
 
-export function dateTime(iso: string | null | undefined): string {
+let tenantTimezone = 'Asia/Jakarta';
+export function setTenantTimezone(timezone: string | null | undefined): void {
+  if (timezone) tenantTimezone = timezone;
+}
+export function getTenantTimezone(): string {
+  return tenantTimezone;
+}
+
+export function dateTime(iso: string | null | undefined, timezone = tenantTimezone): string {
   if (!iso) return '—';
   try {
     return new Intl.DateTimeFormat('id-ID', {
       dateStyle: 'medium',
       timeStyle: 'short',
-      timeZone: 'Asia/Jakarta',
+      timeZone: timezone,
     }).format(new Date(iso));
   } catch {
     return iso;
   }
 }
 
-export function today(): string {
+export function today(timezone = tenantTimezone): string {
   return new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'Asia/Jakarta',
+    timeZone: timezone,
     year: 'numeric',
     month: '2-digit',
     day: '2-digit',
@@ -64,7 +85,10 @@ export function today(): string {
 }
 
 export function newIdempotencyKey(prefix: string): string {
-  const random = globalThis.crypto?.randomUUID?.() ?? Math.random().toString(36).slice(2);
+  const random =
+    typeof globalThis.crypto?.randomUUID === 'function'
+      ? globalThis.crypto.randomUUID()
+      : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
   return `${prefix}-${random}`;
 }
 

@@ -1,14 +1,6 @@
 export const ROLES = ['OWNER', 'MANAGER', 'WAITER', 'KITCHEN', 'CASHIER'] as const;
 export type Role = (typeof ROLES)[number];
 
-export const ROLE_LABELS: Record<Role, string> = {
-  OWNER: 'Owner',
-  MANAGER: 'Manager',
-  WAITER: 'Waiter',
-  KITCHEN: 'Kitchen / Barista',
-  CASHIER: 'Cashier',
-};
-
 export const ORDER_STATUSES = [
   'SUBMITTED',
   'ACCEPTED',
@@ -29,13 +21,6 @@ export const ORDER_TRANSITIONS: Record<OrderStatus, readonly OrderStatus[]> = {
   CANCELLED: [],
 };
 
-export const ACTIVE_ORDER_STATUSES: readonly OrderStatus[] = [
-  'SUBMITTED',
-  'ACCEPTED',
-  'PREPARING',
-  'READY',
-];
-
 export function canManageOrders(role: Role): boolean {
   return role === 'OWNER' || role === 'MANAGER' || role === 'WAITER' || role === 'KITCHEN';
 }
@@ -49,9 +34,6 @@ export function canConfigure(role: Role): boolean {
 }
 
 export interface TenantSettings {
-  singleOpenSessionPerTable: boolean;
-  allowOrderBeforeAcceptance: boolean;
-  allowSplitPayment: boolean;
   requireOrderServedBeforeSessionClose: boolean;
   qrisMerchantName: string;
   qrisStaticPayload: string;
@@ -59,10 +41,7 @@ export interface TenantSettings {
 }
 
 export const DEFAULT_SETTINGS: TenantSettings = {
-  // Unvalidated defaults; change after discovery.
-  singleOpenSessionPerTable: true,
-  allowOrderBeforeAcceptance: true,
-  allowSplitPayment: false,
+  // Unvalidated default; change after discovery.
   requireOrderServedBeforeSessionClose: false,
   qrisMerchantName: 'Warkop',
   qrisStaticPayload: '',
@@ -82,4 +61,5 @@ export function parseSettings(raw: string | null | undefined): TenantSettings {
 }
 
 export const COOKIE_NAME = 'warkop_session';
+export const CSRF_COOKIE_NAME = 'warkop_csrf';
 export const SESSION_TTL_MS = 12 * 60 * 60 * 1000;

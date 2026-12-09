@@ -1,18 +1,18 @@
 import { db } from '../db';
 import { businessDateRange } from '../lib/time';
+import { computeBillTotals } from '../lib/billing-core';
 
 export interface ReportRange {
   from: string;
   to: string;
 }
 
-function parseRange(range: ReportRange, cutoffHour: number) {
-  return businessDateRange(range.from, range.to, 'Asia/Jakarta', cutoffHour);
-}
-
-async function tenantCutoff(tenantId: string): Promise<number> {
-  const tenant = await db.tenant.findUnique({ where: { id: tenantId }, select: { businessDayCutoffHour: true, timezone: true } });
-  return tenant?.businessDayCutoffHour ?? 0;
+async function tenantTimeContext(tenantId: string): Promise<{ timezone: string; cutoffHour: number }> {
+  const tenant = await db.tenant.findUnique({
+    where: { id: tenantId },
+    select: { businessDayCutoffHour: true, timezone: true },
+  });
+  return { timezone: tenant?.timezone ?? 'Asia/Jakarta', cutoffHour: tenant?.businessDayCutoffHour ?? 0 };
 }
 
 /**
@@ -20,14 +20,10 @@ async function tenantCutoff(tenantId: string): Promise<number> {
  * Unpaid orders, pending QRIS and cancelled orders never count as collected.
  */
 export async function salesReport(tenantId: string, range: ReportRange) {
-  const cutoff = await tenantCutoff(tenantId);
-  const { start, end } = parseRange(range, cutoff);
+  const { timezone, cutoffHour } = await tenantTimeContext(tenantId);
+  const { start, end } = businessDateRange(range.from, range.to, timezone, cutoffHour);
   const payments = await db.payment.findMany({
-    where: {
-      tenantId,
-      status: 'PAID',
-      verifiedAt: { gte: start, lt: end },
-    },
+    where: { tenantId, status: 'PAID', verifiedAt: { gte: start, lt: end } },
     include: { tableSession: { select: { id: true } } },
   });
 
@@ -37,19 +33,11 @@ export async function salesReport(tenantId: string, range: ReportRange) {
   const paidSessionIds = [...new Set(payments.map((p) => p.tableSessionId))];
 
   const cancelled = await db.order.findMany({
-    where: {
-      tenantId,
-      status: 'CANCELLED',
-      updatedAt: { gte: start, lt: end },
-    },
+    where: { tenantId, status: 'CANCELLED', updatedAt: { gte: start, lt: end } },
     select: { total: true },
   });
   const refunded = await db.payment.findMany({
-    where: {
-      tenantId,
-      status: 'REFUNDED',
-      verifiedAt: { gte: start, lt: end },
-    },
+    where: { tenantId, status: 'REFUNDED', verifiedAt: { gte: start, lt: end } },
     select: { amount: true },
   });
   const voidedTotal = cancelled.reduce((s, o) => s + o.total, 0);
@@ -57,11 +45,7 @@ export async function salesReport(tenantId: string, range: ReportRange) {
 
   const paidOrders = paidSessionIds.length
     ? await db.order.findMany({
-        where: {
-          tenantId,
-          tableSessionId: { in: paidSessionIds },
-          status: { not: 'CANCELLED' },
-        },
+        where: { tenantId, tableSessionId: { in: paidSessionIds }, status: { not: 'CANCELLED' } },
         include: { items: true },
       })
     : [];
@@ -69,14 +53,11 @@ export async function salesReport(tenantId: string, range: ReportRange) {
   const itemTotals = new Map<string, { name: string; quantity: number; revenue: number }>();
   for (const order of paidOrders) {
     for (const item of order.items) {
-      const entry = itemTotals.get(item.menuItemId ?? item.itemNameSnapshot) ?? {
-        name: item.itemNameSnapshot,
-        quantity: 0,
-        revenue: 0,
-      };
+      const key = item.menuItemId ?? item.itemNameSnapshot;
+      const entry = itemTotals.get(key) ?? { name: item.itemNameSnapshot, quantity: 0, revenue: 0 };
       entry.quantity += item.quantity;
       entry.revenue += item.lineTotal;
-      itemTotals.set(item.menuItemId ?? item.itemNameSnapshot, entry);
+      itemTotals.set(key, entry);
     }
   }
   const topItems = [...itemTotals.values()].sort((a, b) => b.revenue - a.revenue).slice(0, 10);
@@ -85,22 +66,22 @@ export async function salesReport(tenantId: string, range: ReportRange) {
     where: { tenantId, status: 'OPEN' },
     include: {
       orders: { where: { status: { not: 'CANCELLED' } }, select: { subtotal: true, adjustmentTotal: true } },
-      payments: { where: { status: 'PAID' }, select: { amount: true } },
+      payments: { select: { status: true, amount: true } },
     },
   });
-  const outstanding = outstandingSessions.reduce((sum, session) => {
-    const total = session.orders.reduce((s, o) => s + o.subtotal + o.adjustmentTotal, 0);
-    const paid = session.payments.reduce((s, p) => s + p.amount, 0);
-    return sum + Math.max(0, total - paid);
-  }, 0);
+  const outstanding = outstandingSessions.reduce(
+    (sum, session) => sum + computeBillTotals(session.orders, session.payments).balance,
+    0,
+  );
 
   return {
     range,
-    timezone: 'Asia/Jakarta',
+    timezone,
     collected,
     cash,
     qris,
-    transactionCount: new Set(payments.map((p) => p.tableSessionId)).size,
+    transactionCount: payments.length,
+    paidSessionCount: paidSessionIds.length,
     paymentCount: payments.length,
     voidedTotal,
     refundedTotal,
@@ -112,7 +93,7 @@ export async function salesReport(tenantId: string, range: ReportRange) {
 
 export async function menuPerformanceReport(tenantId: string, range: ReportRange) {
   const sales = await salesReport(tenantId, range);
-  return { range: sales.range, topItems: sales.topItems };
+  return { range: sales.range, timezone: sales.timezone, topItems: sales.topItems };
 }
 
 export async function reconciliationReport(tenantId: string) {
@@ -120,7 +101,7 @@ export async function reconciliationReport(tenantId: string) {
     where: { tenantId, status: 'OPEN' },
     include: {
       orders: { where: { status: { not: 'CANCELLED' } }, select: { subtotal: true, adjustmentTotal: true } },
-      payments: { where: { status: 'PAID' }, select: { amount: true } },
+      payments: { select: { status: true, amount: true } },
     },
   });
   const billed = sessions.reduce(
@@ -128,7 +109,7 @@ export async function reconciliationReport(tenantId: string) {
     0,
   );
   const collected = sessions.reduce(
-    (sum, s) => sum + s.payments.reduce((x, p) => x + p.amount, 0),
+    (sum, s) => sum + s.payments.filter((p) => p.status === 'PAID').reduce((x, p) => x + p.amount, 0),
     0,
   );
   return {

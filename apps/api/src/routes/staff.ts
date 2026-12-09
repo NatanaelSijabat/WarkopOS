@@ -1,7 +1,7 @@
 import { Hono } from 'hono';
-import { canManageOrders, ORDER_STATUSES } from '../config';
+import { ORDER_STATUSES } from '../config';
 import { db } from '../db';
-import { badRequest, forbidden } from '../lib/errors';
+import { badRequest } from '../lib/errors';
 import { jsonBody, query, requireRole, type AppEnv } from '../http';
 import { cancelSchema, createOrderSchema, statusChangeSchema } from '../schemas';
 import { getBill } from '../services/billing';
@@ -16,6 +16,7 @@ const orderInclude = {
 } as const;
 
 staffRoutes.get('/menu', async (c) => {
+  requireRole(c, ['OWNER', 'MANAGER', 'WAITER', 'KITCHEN']);
   const categories = await db.menuCategory.findMany({
     where: { tenantId: c.get('tenantId'), isActive: true },
     include: { items: { where: { archivedAt: null }, orderBy: { name: 'asc' } } },
@@ -37,6 +38,7 @@ staffRoutes.get('/menu', async (c) => {
 });
 
 staffRoutes.get('/tables', async (c) => {
+  requireRole(c, ['OWNER', 'MANAGER', 'WAITER', 'KITCHEN']);
   const tenantId = c.get('tenantId');
   const tables = await db.diningTable.findMany({
     where: { tenantId },
@@ -79,6 +81,7 @@ staffRoutes.get('/tables', async (c) => {
 });
 
 staffRoutes.get('/orders', async (c) => {
+  requireRole(c, ['OWNER', 'MANAGER', 'WAITER', 'KITCHEN']);
   const { status, limit } = query(
     c,
     z.object({
@@ -99,6 +102,7 @@ staffRoutes.get('/orders', async (c) => {
 });
 
 staffRoutes.get('/orders/:id', async (c) => {
+  requireRole(c, ['OWNER', 'MANAGER', 'WAITER', 'KITCHEN']);
   const order = await db.order.findFirst({
     where: { id: c.req.param('id'), tenantId: c.get('tenantId') },
     include: orderInclude,
@@ -158,11 +162,13 @@ staffRoutes.post('/orders/:id/cancel', async (c) => {
 });
 
 staffRoutes.get('/sessions/:id/bill', async (c) => {
+  requireRole(c, ['OWNER', 'MANAGER', 'CASHIER']);
   const bill = await getBill(c.get('tenantId'), c.req.param('id'));
   return c.json({ bill });
 });
 
 staffRoutes.get('/waiter-calls', async (c) => {
+  requireRole(c, ['OWNER', 'MANAGER', 'WAITER']);
   const calls = await db.waiterCall.findMany({
     where: { tenantId: c.get('tenantId'), status: 'OPEN' },
     include: { table: true },
@@ -178,7 +184,7 @@ staffRoutes.get('/waiter-calls', async (c) => {
 });
 
 staffRoutes.post('/waiter-calls/:id/ack', async (c) => {
-  if (!canManageOrders(c.get('role'))) throw forbidden();
+  requireRole(c, ['OWNER', 'MANAGER', 'WAITER']);
   const call = await db.waiterCall.findFirst({
     where: { id: c.req.param('id'), tenantId: c.get('tenantId'), status: 'OPEN' },
   });

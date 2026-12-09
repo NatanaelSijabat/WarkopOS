@@ -1,19 +1,37 @@
 process.env.DATABASE_URL = 'file:./test.db';
 process.env.NODE_ENV = 'test';
+process.env.SESSION_SECRET = 'test-secret-at-least-16-characters';
+process.env.TRUST_PROXY = '1';
 
 const { db } = await import('../src/db');
 const { app } = await import('../src/index');
 const { hashPassword, sha256 } = await import('../src/lib/crypto');
 const { DEFAULT_SETTINGS } = await import('../src/config');
+const { clearAllRateLimits } = await import('../src/lib/access');
+const { clearLoginAttempts } = await import('../src/routes/auth');
 
 export { db, app };
 
-export const TOKENS = {
-  tableA: 'test-table-token-a1',
-  tableB: 'test-table-token-b1',
-};
+export const TOKENS = { tableA: 'test-table-token-a1', tableB: 'test-table-token-b1' };
+
+export interface AuthSession {
+  cookie: string;
+  csrf: string;
+}
+
+let ipCounter = 10;
+export function nextTestIp(): string {
+  ipCounter = (ipCounter % 200) + 10;
+  return `203.0.113.${ipCounter}`;
+}
+
+export function authHeaders(session: AuthSession): Record<string, string> {
+  return { cookie: session.cookie, 'x-csrf-token': session.csrf };
+}
 
 export async function reset() {
+  clearAllRateLimits();
+  clearLoginAttempts();
   await db.auditLog.deleteMany();
   await db.waiterCall.deleteMany();
   await db.payment.deleteMany();
@@ -35,6 +53,7 @@ async function makeTenant(slug: string, name: string) {
     data: {
       slug,
       name,
+      timezone: 'Asia/Jakarta',
       settings: JSON.stringify({
         ...DEFAULT_SETTINGS,
         qrisMerchantName: name,
@@ -52,7 +71,6 @@ export interface SeedResult {
   unavailableA: string;
   tableA: string;
   tableB: string;
-  orderTokenA: string;
 }
 
 export async function seed(): Promise<SeedResult> {
@@ -63,6 +81,7 @@ export async function seed(): Promise<SeedResult> {
     db.user.create({ data: { email: 'a-owner@test.local', name: 'Owner A', passwordHash } }),
     db.user.create({ data: { email: 'a-cashier@test.local', name: 'Cashier A', passwordHash } }),
     db.user.create({ data: { email: 'a-waiter@test.local', name: 'Waiter A', passwordHash } }),
+    db.user.create({ data: { email: 'a-kitchen@test.local', name: 'Kitchen A', passwordHash } }),
     db.user.create({ data: { email: 'b-owner@test.local', name: 'Owner B', passwordHash } }),
   ]);
   await db.tenantMembership.createMany({
@@ -70,24 +89,15 @@ export async function seed(): Promise<SeedResult> {
       { tenantId: a.id, userId: users[0]!.id, role: 'OWNER' },
       { tenantId: a.id, userId: users[1]!.id, role: 'CASHIER' },
       { tenantId: a.id, userId: users[2]!.id, role: 'WAITER' },
-      { tenantId: b.id, userId: users[3]!.id, role: 'OWNER' },
+      { tenantId: a.id, userId: users[3]!.id, role: 'KITCHEN' },
+      { tenantId: b.id, userId: users[4]!.id, role: 'OWNER' },
     ],
   });
   const tableA = await db.diningTable.create({
-    data: {
-      tenantId: a.id,
-      tableNumber: '01',
-      displayName: 'Meja 01',
-      publicTokenHash: sha256(TOKENS.tableA),
-    },
+    data: { tenantId: a.id, tableNumber: '01', displayName: 'Meja 01', publicTokenHash: sha256(TOKENS.tableA) },
   });
   const tableB = await db.diningTable.create({
-    data: {
-      tenantId: b.id,
-      tableNumber: '01',
-      displayName: 'Meja B01',
-      publicTokenHash: sha256(TOKENS.tableB),
-    },
+    data: { tenantId: b.id, tableNumber: '01', displayName: 'Meja B01', publicTokenHash: sha256(TOKENS.tableB) },
   });
   const categoryA = await db.menuCategory.create({ data: { tenantId: a.id, name: 'Kopi' } });
   const categoryB = await db.menuCategory.create({ data: { tenantId: b.id, name: 'Kopi' } });
@@ -108,20 +118,25 @@ export async function seed(): Promise<SeedResult> {
     unavailableA: unavailableA.id,
     tableA: tableA.id,
     tableB: tableB.id,
-    orderTokenA: '',
   };
 }
 
-export async function login(email: string, password = 'password123'): Promise<string> {
+export async function login(email: string, password = 'password123'): Promise<AuthSession> {
   const response = await app.request('/api/auth/login', {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: { 'content-type': 'application/json', 'x-forwarded-for': nextTestIp() },
     body: JSON.stringify({ email, password }),
   });
   if (response.status !== 200) throw new Error(`Login failed: ${await response.text()}`);
-  const cookie = response.headers.get('set-cookie');
-  if (!cookie) throw new Error('No session cookie');
-  return cookie.split(';')[0]!;
+  const headers = response.headers as unknown as { getSetCookie?: () => string[] };
+  const cookies = headers.getSetCookie?.() ?? [response.headers.get('set-cookie') ?? ''];
+  const sessionCookie = cookies.find((value) => value.startsWith('warkop_session='));
+  const csrfCookie = cookies.find((value) => value.startsWith('warkop_csrf='));
+  if (!sessionCookie || !csrfCookie) throw new Error('Missing session or CSRF cookie');
+  return {
+    cookie: `${sessionCookie.split(';')[0]!}; ${csrfCookie.split(';')[0]!}`,
+    csrf: decodeURIComponent(csrfCookie.split(';')[0]!.slice('warkop_csrf='.length)),
+  };
 }
 
 export async function json<T>(response: Response): Promise<T> {

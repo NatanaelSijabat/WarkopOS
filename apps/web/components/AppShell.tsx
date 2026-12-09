@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
-import { api, type Me } from '@/lib/api';
+import { api, setTenantTimezone, type Me } from '@/lib/api';
 import { Loading } from '@/components/ui';
 
 interface NavItem {
@@ -34,7 +34,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     api<Me>('/auth/me')
-      .then(setMe)
+      .then((value) => {
+        setTenantTimezone(value.tenant.timezone);
+        setMe(value);
+      })
       .catch(() => router.replace('/login'));
   }, [router]);
 
