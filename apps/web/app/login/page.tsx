@@ -2,7 +2,7 @@
 
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
-import { api, friendlyMessage } from '@/lib/api';
+import { api, friendlyMessage, setSelectedTenantId } from '@/lib/api';
 
 export default function LoginPage() {
   const router = useRouter();
@@ -17,6 +17,7 @@ export default function LoginPage() {
     setError(null);
     try {
       await api('/auth/login', { method: 'POST', body: JSON.stringify({ email, password }) });
+      setSelectedTenantId(null);
       router.replace('/dashboard');
       router.refresh();
     } catch (cause) {

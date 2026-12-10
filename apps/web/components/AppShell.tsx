@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
-import { api, setTenantTimezone, type Me } from '@/lib/api';
+import { api, getSelectedTenantId, setSelectedTenantId, setTenantTimezone, type Me } from '@/lib/api';
 import { Loading } from '@/components/ui';
 
 interface NavItem {
@@ -33,18 +33,34 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const router = useRouter();
 
   useEffect(() => {
-    api<Me>('/auth/me')
-      .then((value) => {
+    let cancelled = false;
+    async function loadMe(allowTenantFallback: boolean): Promise<void> {
+      try {
+        const value = await api<Me>('/auth/me');
+        if (cancelled) return;
         setTenantTimezone(value.tenant.timezone);
         setMe(value);
-      })
-      .catch(() => router.replace('/login'));
+      } catch {
+        if (cancelled) return;
+        if (allowTenantFallback && getSelectedTenantId()) {
+          setSelectedTenantId(null);
+          void loadMe(false);
+          return;
+        }
+        router.replace('/login');
+      }
+    }
+    void loadMe(true);
+    return () => {
+      cancelled = true;
+    };
   }, [router]);
 
   async function logout() {
     try {
       await api('/auth/logout', { method: 'POST' });
     } finally {
+      setSelectedTenantId(null);
       router.replace('/login');
       router.refresh();
     }
@@ -100,6 +116,26 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <p className="truncate text-sm font-semibold">{me.user.name}</p>
           </div>
           <div className="flex shrink-0 items-center gap-2">
+            {me.memberships.length > 1 && (
+              <>
+                <label className="sr-only" htmlFor="tenant-switcher">Tenant</label>
+                <select
+                  id="tenant-switcher"
+                  className="input !w-auto !py-1.5 !text-xs"
+                  value={me.tenantId}
+                  onChange={(event) => {
+                    setSelectedTenantId(event.target.value);
+                    window.location.reload();
+                  }}
+                >
+                  {me.memberships.map((membership) => (
+                    <option key={membership.tenantId} value={membership.tenantId}>
+                      {membership.tenantName}
+                    </option>
+                  ))}
+                </select>
+              </>
+            )}
             <span className="badge bg-brand-50 text-brand-700 ring-1 ring-brand-200">
               {roleLabel[me.role] ?? me.role}
             </span>

@@ -150,7 +150,7 @@ export async function createOrder(input: CreateOrderInput) {
         const lineTotal = item.price * line.quantity;
         subtotal += lineTotal;
         return {
-          tenantId: input.tenantId,
+          // tenantId/orderId are derived from the parent order via the composite relation.
           menuItemId: item.id,
           itemNameSnapshot: item.name,
           unitPriceSnapshot: item.price,

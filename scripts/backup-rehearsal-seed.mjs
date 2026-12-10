@@ -65,7 +65,7 @@ try {
       idempotencyPayloadHash: 'rehearsal-order-payload',
       items: {
         create: {
-          tenantId: tenantA.id,
+          // tenantId/orderId derived from the parent order via the composite relation.
           menuItemId: itemA.id,
           itemNameSnapshot: 'Kopi Susu',
           unitPriceSnapshot: 12000,

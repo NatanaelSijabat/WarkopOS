@@ -89,6 +89,7 @@ model DiningTable {
   waiterCalls     WaiterCall[]
 
   @@unique([tenantId, tableNumber])
+  @@unique([tenantId, id])
   @@index([tenantId])
 }
 
@@ -102,11 +103,12 @@ model TableSession {
   closedAt       DateTime?
   closedByUserId String?
   tenant         Tenant      @relation(fields: [tenantId], references: [id])
-  table          DiningTable @relation(fields: [tableId], references: [id])
+  table          DiningTable @relation(fields: [tenantId, tableId], references: [tenantId, id])
   orders         Order[]
   payments       Payment[]
   waiterCalls    WaiterCall[]
 
+  @@unique([tenantId, id])
   @@index([tenantId, tableId])
   @@index([tenantId, status])
 }
@@ -120,6 +122,7 @@ model MenuCategory {
   tenant    Tenant     @relation(fields: [tenantId], references: [id])
   items     MenuItem[]
 
+  @@unique([tenantId, id])
   @@index([tenantId])
 }
 
@@ -137,7 +140,7 @@ model MenuItem {
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt
   tenant      Tenant    @relation(fields: [tenantId], references: [id])
-  category    MenuCategory @relation(fields: [categoryId], references: [id])
+  category    MenuCategory @relation(fields: [tenantId, categoryId], references: [tenantId, id])
 
   @@index([tenantId, categoryId])
 }
@@ -161,11 +164,12 @@ model Order {
   createdAt            DateTime    @default(now())
   updatedAt            DateTime    @updatedAt
   tenant               Tenant      @relation(fields: [tenantId], references: [id])
-  tableSession         TableSession @relation(fields: [tableSessionId], references: [id])
+  tableSession         TableSession @relation(fields: [tenantId, tableSessionId], references: [tenantId, id])
   items                OrderItem[]
 
   @@unique([tenantId, idempotencyKey])
   @@unique([tenantId, orderNumber])
+  @@unique([tenantId, id])
   @@index([tenantId, tableSessionId])
   @@index([tenantId, status])
 }
@@ -182,7 +186,7 @@ model OrderItem {
   lineTotal         Int
   station           String  @default("DEFAULT")
   tenant            Tenant  @relation(fields: [tenantId], references: [id])
-  order             Order   @relation(fields: [orderId], references: [id])
+  order             Order   @relation(fields: [tenantId, orderId], references: [tenantId, id])
 
   @@index([tenantId, orderId])
 }
@@ -205,7 +209,7 @@ model Payment {
   idempotencyPayloadHash String   @default("")
   createdAt           DateTime  @default(now())
   tenant              Tenant    @relation(fields: [tenantId], references: [id])
-  tableSession        TableSession @relation(fields: [tableSessionId], references: [id])
+  tableSession        TableSession @relation(fields: [tenantId, tableSessionId], references: [tenantId, id])
 
   @@unique([tenantId, idempotencyKey])
   @@index([tenantId, tableSessionId])
@@ -259,8 +263,8 @@ model WaiterCall {
   status         String   @default("OPEN") // OPEN | ACKNOWLEDGED
   createdAt      DateTime @default(now())
   tenant         Tenant   @relation(fields: [tenantId], references: [id])
-  table          DiningTable @relation(fields: [tableId], references: [id])
-  session        TableSession? @relation(fields: [tableSessionId], references: [id])
+  table          DiningTable @relation(fields: [tenantId, tableId], references: [tenantId, id])
+  session        TableSession? @relation(fields: [tenantId, tableSessionId], references: [tenantId, id])
 
   @@index([tenantId, status])
 }

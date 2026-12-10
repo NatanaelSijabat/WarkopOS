@@ -37,6 +37,33 @@ function csrfToken(): string {
   return match?.[1] ?? '';
 }
 
+const TENANT_STORAGE_KEY = 'warkop-tenant-id';
+
+export function getSelectedTenantId(): string | null {
+  try {
+    return typeof window === 'undefined' ? null : window.localStorage.getItem(TENANT_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function setSelectedTenantId(tenantId: string | null): void {
+  try {
+    if (typeof window === 'undefined') return;
+    if (tenantId) window.localStorage.setItem(TENANT_STORAGE_KEY, tenantId);
+    else window.localStorage.removeItem(TENANT_STORAGE_KEY);
+  } catch {
+    // Storage is optional; the primary tenant remains the fallback.
+  }
+}
+
+function apiPath(path: string): string {
+  const selected = getSelectedTenantId();
+  if (!selected || path.startsWith('/public/') || path === '/auth/login') return `/api${path}`;
+  const separator = path.includes('?') ? '&' : '?';
+  return `/api${path}${separator}tenant=${encodeURIComponent(selected)}`;
+}
+
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const method = init?.method ?? 'GET';
   const headers: Record<string, string> = {
@@ -47,7 +74,7 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
     const token = csrfToken();
     if (token) headers['x-csrf-token'] = token;
   }
-  const response = await fetch(`/api${path}`, { ...init, credentials: 'same-origin', headers });
+  const response = await fetch(apiPath(path), { ...init, credentials: 'same-origin', headers });
   const text = await response.text();
   let payload: unknown;
   try {

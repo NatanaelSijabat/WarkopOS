@@ -63,7 +63,8 @@ npm run db:verify     # checks that all three integrity indexes exist
 
 - Existing local DBs created with `db push`: `npm run db:generate` → `npm run db:push` → optional `npm run db:seed`.
 - Fresh DBs using canonical Prisma migrations: `npm run db:generate` → `npm run db:migrate` → optional `npm run db:seed`.
-- `migration_lock.toml` is `sqlite`. PostgreSQL requires a new migration baseline generated from a PostgreSQL datasource.
+- Tenant composite FKs (`20261210000002_tenant_consistency_fks` in both histories) require child rows to reference same-tenant parents. Existing `db push` SQLite DBs have no migration history: run once `node scripts/prisma-safe.mjs db push --schema apps/api/prisma/schema.prisma --accept-data-loss` followed by `npm run db:push`, or recreate the disposable database. The disposable `test.db` can simply be removed and recreated by `npm test`.
+- Each history has its own `migration_lock.toml` matching its provider (`sqlite` / `postgresql`); never mix histories.
 - `npm run db:verify` must report all three partial unique indexes; it is also executed by `npm test` and `db:push`.
 - Official database architecture is documented in `docs/15-database-architecture.md`. PostgreSQL is canonical; SQLite is local-only.
 - Backup/restore and operational procedures are documented in `docs/16-backup-restore-and-operations.md`. Local validation commands are `npm run db:backup`, `npm run db:restore`, `npm run db:rehearsal:seed`, and `npm run db:rehearsal:verify`; they are prohibited on production or shared databases.
@@ -76,4 +77,4 @@ npm run db:verify     # checks that all three integrity indexes exist
 - PostgreSQL runtime verification was performed on a disposable local PostgreSQL 17.11 container. The Stage 1.3 defects and Stage 1.5 conditions were fixed and retested: **16/16 PostgreSQL tests pass** (BUILD_STATUS §§15–16). Production migrations remain unsupported and no pilot readiness is implied.
 - Test-only hooks live in `apps/api/src/test-control.ts`; production services import passive getters only. Setters refuse to run outside `NODE_ENV=test` and are reset between tests.
 - To run the PostgreSQL-only suite against a disposable database: set `DATABASE_URL` to that database, `ALLOW_NONLOCAL_DB=1`, `NODE_ENV=test`, `WARKOP_PG_VALIDATION=1`, generate a PostgreSQL Prisma Client from a PostgreSQL schema copy, then `bun test apps/api/tests/postgres.test.ts`. Restore the SQLite client afterward with `npm run db:generate`.
-- The checked-in migration history is SQLite-only; PostgreSQL needs a generated baseline. Production migrations remain unsupported.
+- Both migration histories are checked in (SQLite local-only under `apps/api/prisma/migrations/`, PostgreSQL canonical under `apps/api/prisma/postgresql/migrations/`). Production migrations remain unsupported.
