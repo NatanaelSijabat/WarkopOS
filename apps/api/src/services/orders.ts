@@ -7,6 +7,8 @@ import { db } from '../db';
 import { badRequest, conflict, forbidden, notFound } from '../lib/errors';
 import { sha256 } from '../lib/crypto';
 import { orderStatusToken, payloadHash } from '../lib/idempotency';
+import { lockSessionForUpdate } from '../lib/locking';
+import { getOrderVersionOverride } from '../test-control';
 import { resolveOpenSession } from './sessions';
 
 export interface OrderLineInput {
@@ -115,12 +117,23 @@ export async function createOrder(input: CreateOrderInput) {
           where: { id: input.tableId, tenantId: input.tenantId },
         });
         if (!table || !table.tokenActive) throw notFound('Table not found');
-        sessionId = await resolveOpenSession(tx, input.tenantId, table.id, input.actorUserId);
+        sessionId = await resolveOpenSession(
+          tx,
+          input.tenantId,
+          table.id,
+          input.actorUserId,
+          'createOrder',
+        );
       } else {
-        const session = await tx.tableSession.findFirst({
+        const initial = await tx.tableSession.findFirst({
+          where: { id: sessionId, tenantId: input.tenantId },
+        });
+        if (!initial) throw notFound('Open session not found');
+        await lockSessionForUpdate(tx, input.tenantId, sessionId, 'createOrder');
+        const confirmed = await tx.tableSession.findFirst({
           where: { id: sessionId, tenantId: input.tenantId, status: 'OPEN' },
         });
-        if (!session) throw notFound('Open session not found');
+        if (!confirmed) throw conflict('Table session is no longer open');
       }
 
       const ids = [...new Set(input.items.map((i) => i.menuItemId))];
@@ -230,6 +243,16 @@ export async function changeOrderStatus(
     throw forbidden();
   }
   return db.$transaction(async (tx) => {
+    const initial = await tx.order.findFirst({
+      where: { id: input.orderId, tenantId: input.tenantId },
+      include: orderInclude(),
+    });
+    if (!initial) throw notFound('Order not found');
+
+    // Same canonical order as payments: lock the session row before reading or
+    // mutating dependent order/payment state.
+    await lockSessionForUpdate(tx, input.tenantId, initial.tableSessionId, 'orderStatus');
+
     const order = await tx.order.findFirst({
       where: { id: input.orderId, tenantId: input.tenantId },
       include: orderInclude(),
@@ -253,12 +276,13 @@ export async function changeOrderStatus(
       }
     }
 
+    const expectedVersion = getOrderVersionOverride() ?? order.version;
     const changed = await tx.order.updateMany({
       where: {
         id: order.id,
         tenantId: input.tenantId,
         status: order.status,
-        version: order.version,
+        version: expectedVersion,
       },
       data: { status: input.to, version: { increment: 1 } },
     });

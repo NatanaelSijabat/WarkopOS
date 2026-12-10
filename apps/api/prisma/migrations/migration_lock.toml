@@ -1,0 +1,3 @@
+# Local development migration provider.
+# PostgreSQL requires a new migration baseline generated from the PostgreSQL datasource.
+provider = "sqlite"

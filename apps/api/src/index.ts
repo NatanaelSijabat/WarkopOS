@@ -36,6 +36,7 @@ if (process.env.NODE_ENV !== 'test') {
         status: c.res.status,
         ms: Date.now() - started,
         requestId: c.get('requestId'),
+        service: 'warkopos-api',
       }),
     );
   });
@@ -54,8 +55,14 @@ app.get('/openapi.json', (c) => c.json(openapiDocument));
 app.get('/health', async (c) => {
   try {
     await db.$queryRaw`SELECT 1`;
-    return c.json({ ok: true, database: 'up', time: new Date().toISOString() });
+    return c.json({
+      ok: true,
+      database: 'up',
+      time: new Date().toISOString(),
+      uptimeSeconds: Math.floor(process.uptime()),
+    });
   } catch {
+    console.error(`[${c.get('requestId') ?? 'unknown'}] database health check failed`);
     return c.json({ ok: false, database: 'down' }, 503);
   }
 });

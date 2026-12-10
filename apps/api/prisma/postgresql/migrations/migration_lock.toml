@@ -1,0 +1,2 @@
+# Official WarkopOS database provider.
+provider = "postgresql"

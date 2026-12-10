@@ -6,6 +6,7 @@ const run = (command, args) => {
   if (result.status !== 0) process.exit(result.status ?? 1);
 };
 
-run('npx', ['prisma', 'db', 'push', '--schema', 'apps/api/prisma/schema.prisma', '--skip-generate']);
+run('node', ['scripts/prisma-safe.mjs', 'db', 'push', '--schema', 'apps/api/prisma/schema.prisma', '--skip-generate']);
 run('node', ['scripts/db-constraints.mjs']);
+run('node', ['scripts/db-verify.mjs']);
 run('bun', ['test', 'apps/api/tests']);

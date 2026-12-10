@@ -1,4 +1,4 @@
-import { afterAll, beforeEach, describe, expect, it } from 'bun:test';
+import { afterAll, afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import {
   app,
   authHeaders,
@@ -13,12 +13,22 @@ import {
   type SeedResult,
 } from './helpers';
 import { businessDateRange } from '../src/lib/time';
+import {
+  resetTestControls,
+  setOrderStatusTransitionVersionOverride,
+} from '../src/test-control';
+import { clearAllRateLimits } from '../src/lib/access';
+import { validateEnv } from '../src/lib/env';
 
 let s: SeedResult;
 
 beforeEach(async () => {
   await reset();
   s = await seed();
+});
+
+afterEach(() => {
+  resetTestControls();
 });
 
 afterAll(async () => {
@@ -292,6 +302,99 @@ describe('M-8 / L-5 — idempotency payload binding and session hygiene', () => 
   });
 });
 
+describe('M-11 — CSRF negative and positive cases', () => {
+  it('rejects unsafe requests without a valid double-submit token and does not mutate data', async () => {
+    const session = await login('a-cashier@test.local');
+    await placeOrder('test-csrf-order');
+    const bills = await cashierBills(session);
+    const sessionId = bills.bills.find((b) => b.balance > 0)!.sessionId;
+    const body = { sessionId, method: 'QRIS_STATIC', idempotencyKey: 'test-csrf-payment' };
+    const [sessionCookie, csrfCookie] = session.cookie.split('; ');
+    const before = await db.payment.count({ where: { tenantId: s.tenantA } });
+
+    const missingCookie = await app.request('/api/cashier/payments', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie: sessionCookie!, 'x-csrf-token': session.csrf },
+      body: JSON.stringify(body),
+    });
+    expect(missingCookie.status).toBe(403);
+
+    const missingHeader = await app.request('/api/cashier/payments', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie: session.cookie },
+      body: JSON.stringify(body),
+    });
+    expect(missingHeader.status).toBe(403);
+
+    const mismatched = await app.request('/api/cashier/payments', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        cookie: `${sessionCookie}; warkop_csrf=wrong-token`,
+        'x-csrf-token': session.csrf,
+      },
+      body: JSON.stringify(body),
+    });
+    expect(mismatched.status).toBe(403);
+
+    const invalid = await app.request('/api/cashier/payments', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie: session.cookie, 'x-csrf-token': '!!!' },
+      body: JSON.stringify(body),
+    });
+    expect(invalid.status).toBe(403);
+
+    expect(await db.payment.count({ where: { tenantId: s.tenantA } })).toBe(before);
+
+    const safeGet = await app.request('/api/cashier/bills', { headers: { cookie: sessionCookie! } });
+    expect(safeGet.status).toBe(200);
+
+    const valid = await app.request('/api/cashier/payments', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', ...authHeaders(session) },
+      body: JSON.stringify(body),
+    });
+    expect(valid.status).toBe(201);
+    expect(await db.payment.count({ where: { tenantId: s.tenantA } })).toBe(before + 1);
+    expect(csrfCookie).toContain('warkop_csrf=');
+  });
+});
+
+describe('M-1 / M-10 — TRUST_PROXY negative cases', () => {
+  it('does not trust forwarded headers when TRUST_PROXY=0 and rejects invalid configuration', async () => {
+    const original = process.env.TRUST_PROXY;
+    try {
+      process.env.TRUST_PROXY = '0';
+      clearAllRateLimits();
+      const blocked: number[] = [];
+      for (let i = 0; i < 21; i += 1) {
+        const response = await postJson(`/api/public/tables/${TOKENS.tableA}/call-waiter`, {}, undefined);
+        if (response.status === 429) blocked.push(i);
+      }
+      expect(blocked).toEqual([20]);
+
+      process.env.TRUST_PROXY = '1';
+      clearAllRateLimits();
+      const trustedBlocked: number[] = [];
+      for (let i = 0; i < 21; i += 1) {
+        const response = await app.request(`/api/public/tables/${TOKENS.tableA}/call-waiter`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', 'x-forwarded-for': `198.51.100.${i + 1}` },
+          body: '{}',
+        });
+        if (response.status === 429) trustedBlocked.push(i);
+      }
+      expect(trustedBlocked).toEqual([]);
+
+      process.env.TRUST_PROXY = 'not-a-number';
+      expect(() => validateEnv()).toThrow();
+    } finally {
+      process.env.TRUST_PROXY = original;
+      clearAllRateLimits();
+    }
+  });
+});
+
 describe('H-1 — login abuse protection', () => {
   it('applies backoff with identical errors and no account enumeration', async () => {
     const ip = nextTestIp();
@@ -367,24 +470,141 @@ describe('H-3 / M-5 / M-6 — concurrency controls', () => {
     expect(await db.payment.count({ where: { tenantId: s.tenantA } })).toBe(1);
   });
 
-  it('M-6: only one concurrent order status transition wins', async () => {
+  it('M-6: deterministic same-version race allows exactly one transition', async () => {
     const owner = await login('a-owner@test.local');
     const placed = await placeOrder('test-concurrent-transition');
     const id = await orderIdByNumber(placed.order.orderNumber);
-    await patchJson(`/api/staff/orders/${id}/status`, { status: 'ACCEPTED' }, owner);
-    const results = await Promise.all([
-      patchJson(`/api/staff/orders/${id}/status`, { status: 'PREPARING' }, owner),
-      patchJson(`/api/staff/orders/${id}/status`, { status: 'CANCELLED' }, owner),
-    ]);
-    expect(results.every((r) => r.status === 200 || r.status === 409)).toBe(true);
-    // Concurrent requests are serialized by SQLite here; both legal transitions may win.
-    // The version and audit trail must still be monotonic (no lost update).
-    expect((await db.order.findUnique({ where: { id } }))!.version).toBeGreaterThanOrEqual(2);
-    expect(
-      await db.auditLog.count({
+    expect((await patchJson(`/api/staff/orders/${id}/status`, { status: 'ACCEPTED' }, owner)).status).toBe(200);
+    expect((await db.order.findUnique({ where: { id } }))!.version).toBe(1);
+
+    // Force both requests to use the version they observed before either write.
+    setOrderStatusTransitionVersionOverride(1);
+
+    try {
+      const results = await Promise.all([
+        patchJson(`/api/staff/orders/${id}/status`, { status: 'PREPARING' }, owner),
+        patchJson(`/api/staff/orders/${id}/status`, { status: 'CANCELLED' }, owner),
+      ]);
+      expect(results.map((r) => r.status).sort()).toEqual([200, 409]);
+      const final = await db.order.findUnique({ where: { id } });
+      expect(final!.version).toBe(2);
+      expect(['PREPARING', 'CANCELLED']).toContain(final!.status);
+      const logs = await db.auditLog.findMany({
         where: { tenantId: s.tenantA, entityType: 'ORDER', action: 'ORDER_STATUS_CHANGED' },
-      }),
-    ).toBeGreaterThanOrEqual(2);
+      });
+      expect(logs.length).toBe(2);
+      const winnerStatus = final!.status;
+      expect(
+        logs.some((log) => JSON.parse(log.afterSnapshot ?? '{}').status === winnerStatus),
+      ).toBe(true);
+    } finally {
+      setOrderStatusTransitionVersionOverride(null);
+    }
+  });
+});
+
+describe('Test override isolation', () => {
+  it('cannot be activated outside the test environment', () => {
+    const original = process.env.NODE_ENV;
+    try {
+      process.env.NODE_ENV = 'production';
+      expect(() => setOrderStatusTransitionVersionOverride(1)).toThrow();
+    } finally {
+      if (original === undefined) delete process.env.NODE_ENV;
+      else process.env.NODE_ENV = original;
+    }
+  });
+
+  it('leaves no active override after a failed transition and cleanup', async () => {
+    const owner = await login('a-owner@test.local');
+    const placed = await placeOrder('test-override-cleanup');
+    const id = await orderIdByNumber(placed.order.orderNumber);
+
+    let rejected = false;
+    setOrderStatusTransitionVersionOverride(999);
+    try {
+      rejected = (await patchJson(`/api/staff/orders/${id}/status`, { status: 'ACCEPTED' }, owner)).status === 409;
+    } finally {
+      setOrderStatusTransitionVersionOverride(null);
+    }
+    expect(rejected).toBe(true);
+    expect((await patchJson(`/api/staff/orders/${id}/status`, { status: 'ACCEPTED' }, owner)).status).toBe(200);
+  });
+});
+
+describe('Concurrent CASH payment regression', () => {
+  async function openSessionWithOrder() {
+    const cashier = await login('a-cashier@test.local');
+    await placeOrder('test-cash-concurrent-order');
+    const bills = await cashierBills(cashier);
+    return { cashier, sessionId: bills.bills.find((b) => b.balance > 0)!.sessionId };
+  }
+
+  async function billState(session: AuthSession, sessionId: string) {
+    const response = await app.request(`/api/cashier/bills/${sessionId}`, { headers: authHeaders(session) });
+    expect(response.status).toBe(200);
+    return (await json<{ bill: { total: number; paid: number; balance: number; overage: number; payments: Array<{ id: string; amount: number }> } }>(response)).bill;
+  }
+
+  it('different keys: only one of two concurrent CASH payments is recorded', async () => {
+    const { cashier, sessionId } = await openSessionWithOrder();
+    const results = await Promise.all([
+      postJson('/api/cashier/payments', { sessionId, method: 'CASH', amountTendered: 24000, idempotencyKey: 'cash-race-key-a' }, cashier),
+      postJson('/api/cashier/payments', { sessionId, method: 'CASH', amountTendered: 24000, idempotencyKey: 'cash-race-key-b' }, cashier),
+    ]);
+    expect(results.map((r) => r.status).sort()).toEqual([201, 409]);
+    const bill = await billState(cashier, sessionId);
+    expect(bill.paid).toBe(24000);
+    expect(bill.balance).toBe(0);
+    expect(bill.overage).toBe(0);
+    expect(bill.payments.length).toBe(1);
+    expect(await db.payment.count({ where: { tenantId: s.tenantA } })).toBe(1);
+    expect(await db.auditLog.count({ where: { tenantId: s.tenantA, action: 'PAYMENT_CASH_RECORDED' } })).toBe(1);
+  });
+
+  it('same key and identical payload: concurrent retries collapse to one payment', async () => {
+    const { cashier, sessionId } = await openSessionWithOrder();
+    const body = { sessionId, method: 'CASH', amountTendered: 24000, idempotencyKey: 'cash-race-same-key' };
+    const results = await Promise.all([
+      postJson('/api/cashier/payments', body, cashier),
+      postJson('/api/cashier/payments', body, cashier),
+    ]);
+    expect(results.map((r) => r.status).sort()).toEqual([201, 201]);
+    const ids = await Promise.all(results.map(async (r) => (await json<{ payment: { id: string } }>(r)).payment.id));
+    expect(ids[0]).toBe(ids[1]);
+    const bill = await billState(cashier, sessionId);
+    expect(bill.payments.length).toBe(1);
+    expect(bill.paid).toBe(24000);
+    expect(await db.auditLog.count({ where: { tenantId: s.tenantA, action: 'PAYMENT_CASH_RECORDED' } })).toBe(1);
+  });
+
+  it('same key with different payload: conflicting retry is rejected', async () => {
+    const { cashier, sessionId } = await openSessionWithOrder();
+    await postJson('/api/cashier/payments', { sessionId, method: 'CASH', amountTendered: 24000, idempotencyKey: 'cash-race-diff-key' }, cashier);
+    const raced = await postJson('/api/cashier/payments', { sessionId, method: 'CASH', amountTendered: 30000, idempotencyKey: 'cash-race-diff-key' }, cashier);
+    expect(raced.status).toBe(409);
+    const bill = await billState(cashier, sessionId);
+    expect(bill.payments.length).toBe(1);
+    expect(bill.paid).toBe(24000);
+    expect(bill.balance).toBe(0);
+  });
+
+  it('two requests at the exact balance boundary never produce negative balance or duplicate collection', async () => {
+    const { cashier, sessionId } = await openSessionWithOrder();
+    const results = await Promise.all([
+      postJson('/api/cashier/payments', { sessionId, method: 'CASH', amountTendered: 24000, idempotencyKey: 'cash-boundary-ok' }, cashier),
+      postJson('/api/cashier/payments', { sessionId, method: 'CASH', amountTendered: 23999, idempotencyKey: 'cash-boundary-short' }, cashier),
+    ]);
+    const statuses = results.map((r) => r.status).sort();
+    expect(statuses[0]).toBe(201);
+    expect([400, 409]).toContain(statuses[1]);
+    const bill = await billState(cashier, sessionId);
+    expect(bill.total).toBe(24000);
+    expect(bill.paid).toBe(24000);
+    expect(bill.balance).toBe(0);
+    expect(bill.overage).toBe(0);
+    for (const payment of bill.payments) expect(payment.amount).toBeLessThanOrEqual(bill.total);
+    expect(await db.auditLog.count({ where: { tenantId: s.tenantA, action: 'PAYMENT_CASH_RECORDED' } })).toBe(1);
   });
 });
 

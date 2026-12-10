@@ -1,5 +1,10 @@
 import { readFileSync } from 'node:fs';
-import { PrismaClient } from '@prisma/client';
+import { assertDatabaseTargetAllowed } from './db-safety.mjs';
+import { verifyConstraints } from './db-verify.mjs';
+
+// Validate the target before importing Prisma Client, which can load .env.
+assertDatabaseTargetAllowed('apply integrity constraints');
+const { createPrismaClient } = await import('./prisma-client.mjs');
 
 const file = new URL('../apps/api/prisma/migrations/20261209000000_integrity_constraints/migration.sql', import.meta.url);
 const statements = readFileSync(file, 'utf8')
@@ -13,12 +18,13 @@ const statements = readFileSync(file, 'utf8')
   )
   .filter((part) => part.length > 0);
 
-const db = new PrismaClient();
+const db = await createPrismaClient();
 try {
   for (const statement of statements) {
     await db.$executeRawUnsafe(statement);
   }
-  console.log(`Applied ${statements.length} integrity constraints`);
+  const verified = await verifyConstraints(db);
+  console.log(`Applied ${statements.length} integrity constraints; verified: ${verified.join(', ')}`);
 } finally {
   await db.$disconnect();
 }

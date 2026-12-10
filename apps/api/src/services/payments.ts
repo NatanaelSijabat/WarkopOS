@@ -5,10 +5,9 @@ import { db, type Tx } from '../db';
 import { badRequest, conflict, forbidden, notFound } from '../lib/errors';
 import { computeBillTotals, type BillTotals } from '../lib/billing-core';
 import { payloadHash } from '../lib/idempotency';
+import { lockSessionForUpdate } from '../lib/locking';
 import type { ActorContext } from './orders';
 import { getBill } from './billing';
-
-const isSqlite = (process.env.DATABASE_URL ?? 'file:./dev.db').startsWith('file:');
 
 async function totalsInTx(
   tx: Tx,
@@ -26,12 +25,6 @@ async function totalsInTx(
   if (!session) throw notFound('Open session not found');
   if (requireOpen && session.status !== 'OPEN') throw conflict('Session is closed');
   return { sessionStatus: session.status, totals: computeBillTotals(session.orders, session.payments) };
-}
-
-/** Locks the session row on PostgreSQL. SQLite serializes writes in its transaction. */
-async function lockSession(tx: Tx, tenantId: string, sessionId: string): Promise<void> {
-  if (isSqlite) return;
-  await tx.$queryRaw`SELECT "id" FROM "TableSession" WHERE "id" = ${sessionId} AND "tenantId" = ${tenantId} FOR UPDATE`;
 }
 
 export interface CreatePaymentInput extends ActorContext {
@@ -72,6 +65,9 @@ export async function createPayment(input: CreatePaymentInput) {
 
   try {
     return await db.$transaction(async (tx) => {
+      // Canonical order: session lock first, then re-read all dependent rows.
+      await lockSessionForUpdate(tx, input.tenantId, input.sessionId, 'createPayment');
+
       const duplicate = await tx.payment.findUnique({
         where: {
           tenantId_idempotencyKey: {
@@ -86,8 +82,6 @@ export async function createPayment(input: CreatePaymentInput) {
         }
         return { payment: duplicate, created: false };
       }
-
-      await lockSession(tx, input.tenantId, input.sessionId);
 
       const pending = await tx.payment.findFirst({
         where: {
@@ -165,7 +159,12 @@ export async function createPayment(input: CreatePaymentInput) {
           },
         },
       });
-      if (raced) return { payment: raced, created: false };
+      if (raced) {
+        if (raced.idempotencyPayloadHash && raced.idempotencyPayloadHash !== hash) {
+          throw conflict('Idempotency key was reused with a different payment payload');
+        }
+        return { payment: raced, created: false };
+      }
     }
     throw error;
   }
@@ -176,6 +175,14 @@ export async function verifyPayment(
 ) {
   if (!canVerifyPayment(input.role)) throw forbidden('Only cashier/manager/owner can verify payments');
   return db.$transaction(async (tx) => {
+    const initial = await tx.payment.findFirst({
+      where: { id: input.paymentId, tenantId: input.tenantId },
+    });
+    if (!initial) throw notFound('Payment not found');
+
+    await lockSessionForUpdate(tx, input.tenantId, initial.tableSessionId, 'verifyPayment');
+
+    // Re-read after locking: another cashier may have verified it concurrently.
     const payment = await tx.payment.findFirst({
       where: { id: input.paymentId, tenantId: input.tenantId },
     });
@@ -185,7 +192,6 @@ export async function verifyPayment(
       throw conflict(`Payment cannot be verified from ${payment.status}`);
     }
 
-    await lockSession(tx, input.tenantId, payment.tableSessionId);
     const { sessionStatus, totals } = await totalsInTx(
       tx,
       input.tenantId,
@@ -226,6 +232,13 @@ export async function rejectPayment(
 ) {
   if (!canVerifyPayment(input.role)) throw forbidden();
   return db.$transaction(async (tx) => {
+    const initial = await tx.payment.findFirst({
+      where: { id: input.paymentId, tenantId: input.tenantId },
+    });
+    if (!initial) throw notFound('Payment not found');
+
+    await lockSessionForUpdate(tx, input.tenantId, initial.tableSessionId, 'rejectPayment');
+
     const payment = await tx.payment.findFirst({
       where: { id: input.paymentId, tenantId: input.tenantId },
     });
@@ -268,6 +281,7 @@ export async function qrisInstructions(tenantId: string) {
 export async function closeSession(input: ActorContext & { sessionId: string; role: Role }) {
   if (!canVerifyPayment(input.role)) throw forbidden();
   return db.$transaction(async (tx) => {
+    await lockSessionForUpdate(tx, input.tenantId, input.sessionId, 'closeSession');
     const tenant = await tx.tenant.findUnique({ where: { id: input.tenantId } });
     const settings = parseSettings(tenant?.settings);
     const { sessionStatus, totals } = await totalsInTx(tx, input.tenantId, input.sessionId, false);

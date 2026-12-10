@@ -38,7 +38,7 @@ staffRoutes.get('/menu', async (c) => {
 });
 
 staffRoutes.get('/tables', async (c) => {
-  requireRole(c, ['OWNER', 'MANAGER', 'WAITER', 'KITCHEN']);
+  requireRole(c, ['OWNER', 'MANAGER', 'WAITER', 'CASHIER']);
   const tenantId = c.get('tenantId');
   const tables = await db.diningTable.findMany({
     where: { tenantId },
@@ -98,7 +98,20 @@ staffRoutes.get('/orders', async (c) => {
     orderBy: { createdAt: 'desc' },
     take: limit ?? 100,
   });
-  return c.json({ orders: orders.map(serializeOrder) });
+  const role = c.get('role');
+  const visibleOrders = orders.map((order) => serializeOrder(order, role));
+  const summary = visibleOrders.reduce(
+    (acc, order) => {
+      const total = typeof order.total === 'number' ? order.total : 0;
+      if (order.status === 'CANCELLED') acc.cancelled += total;
+      else if (order.status === 'SERVED') acc.served += total;
+      else acc.active += total;
+      return acc;
+    },
+    { active: 0, served: 0, cancelled: 0 },
+  );
+  c.header('X-Order-Financial-Summary', JSON.stringify(summary));
+  return c.json({ orders: visibleOrders, summary });
 });
 
 staffRoutes.get('/orders/:id', async (c) => {
@@ -108,7 +121,7 @@ staffRoutes.get('/orders/:id', async (c) => {
     include: orderInclude,
   });
   if (!order) throw badRequest('Order not found');
-  return c.json({ order: serializeOrder(order) });
+  return c.json({ order: serializeOrder(order, c.get('role')) });
 });
 
 staffRoutes.post('/orders', async (c) => {
@@ -127,7 +140,7 @@ staffRoutes.post('/orders', async (c) => {
     items: body.items,
     requestId: c.get('requestId'),
   });
-  return c.json({ order: serializeOrder(result.order), created: result.created }, 201);
+  return c.json({ order: serializeOrder(result.order, c.get('role')), created: result.created }, 201);
 });
 
 staffRoutes.patch('/orders/:id/status', async (c) => {
@@ -143,7 +156,7 @@ staffRoutes.patch('/orders/:id/status', async (c) => {
     to: body.status,
     reason: body.reason,
   });
-  return c.json({ order: serializeOrder(order) });
+  return c.json({ order: serializeOrder(order, c.get('role')) });
 });
 
 staffRoutes.post('/orders/:id/cancel', async (c) => {
@@ -158,7 +171,7 @@ staffRoutes.post('/orders/:id/cancel', async (c) => {
     orderId: c.req.param('id'),
     reason: body.reason,
   });
-  return c.json({ order: serializeOrder(order) });
+  return c.json({ order: serializeOrder(order, c.get('role')) });
 });
 
 staffRoutes.get('/sessions/:id/bill', async (c) => {
@@ -226,25 +239,27 @@ function serializeOrder(order: {
     lineTotal: number;
     station: string;
   }[];
-}) {
+}, role?: string) {
+  const redactFinancials = role === 'KITCHEN';
   return {
     id: order.id,
     orderNumber: order.orderNumber,
     status: order.status,
     source: order.source,
     notes: order.notes,
-    subtotal: order.subtotal,
-    total: order.total,
+    subtotal: redactFinancials ? null : order.subtotal,
+    total: redactFinancials ? null : order.total,
+    financialsRedacted: redactFinancials,
     createdAt: order.createdAt.toISOString(),
     updatedAt: order.updatedAt.toISOString(),
     table: order.tableSession.table.displayName || order.tableSession.table.tableNumber,
     items: order.items.map((item) => ({
       id: item.id,
       name: item.itemNameSnapshot,
-      unitPrice: item.unitPriceSnapshot,
+      unitPrice: redactFinancials ? null : item.unitPriceSnapshot,
       quantity: item.quantity,
       notes: item.notes,
-      lineTotal: item.lineTotal,
+      lineTotal: redactFinancials ? null : item.lineTotal,
       station: item.station,
     })),
   };

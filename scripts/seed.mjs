@@ -1,4 +1,7 @@
 import { spawnSync } from 'node:child_process';
+import { assertDatabaseTargetAllowed } from './db-safety.mjs';
+
+assertDatabaseTargetAllowed('seed demo data');
 
 if (process.env.NODE_ENV === 'production') {
   console.error('Refusing to seed demo data in production.');

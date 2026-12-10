@@ -1,0 +1,266 @@
+// WarkopOS official PostgreSQL schema.
+// This is the canonical database provider and the source of the checked-in
+// PostgreSQL migration history. SQLite remains a separate local-only schema
+// at apps/api/prisma/schema.prisma; the two histories must never be mixed.
+
+generator client {
+  provider = "prisma-client-js"
+  output   = "../generated/postgres/client"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Tenant {
+  id                     String          @id @default(cuid())
+  name                   String
+  slug                   String          @unique
+  timezone               String          @default("Asia/Jakarta")
+  businessDayCutoffHour  Int             @default(0)
+  status                 String          @default("ACTIVE")
+  // JSON-encoded settings: singleOpenSessionPerTable, allowOrderBeforeAcceptance,
+  // allowSplitPayment, requireOrderServedBeforeSessionClose, qrisMerchantName,
+  // qrisStaticPayload, qrisInstructions.
+  settings               String          @default("{}")
+  createdAt              DateTime        @default(now())
+  memberships            TenantMembership[]
+  tables                 DiningTable[]
+  sessions               TableSession[]
+  categories             MenuCategory[]
+  menuItems              MenuItem[]
+  orders                 Order[]
+  orderItems             OrderItem[]
+  payments               Payment[]
+  shifts                 Shift[]
+  auditLogs              AuditLog[]
+  waiterCalls            WaiterCall[]
+}
+
+model User {
+  id           String             @id @default(cuid())
+  name         String
+  email        String             @unique
+  passwordHash String
+  status       String             @default("ACTIVE")
+  createdAt    DateTime           @default(now())
+  memberships  TenantMembership[]
+  authSessions AuthSession[]
+}
+
+model TenantMembership {
+  id        String   @id @default(cuid())
+  tenantId  String
+  userId    String
+  role      String // OWNER | MANAGER | WAITER | KITCHEN | CASHIER
+  status    String   @default("ACTIVE")
+  createdAt DateTime @default(now())
+  tenant    Tenant   @relation(fields: [tenantId], references: [id])
+  user      User     @relation(fields: [userId], references: [id])
+
+  @@unique([tenantId, userId])
+  @@index([tenantId])
+  @@index([userId])
+}
+
+model AuthSession {
+  id        String   @id @default(cuid())
+  userId    String
+  tokenHash String   @unique
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id])
+
+  @@index([userId])
+}
+
+model DiningTable {
+  id              String        @id @default(cuid())
+  tenantId        String
+  tableNumber     String
+  displayName     String
+  publicTokenHash String        @unique
+  tokenActive     Boolean       @default(true)
+  status          String        @default("AVAILABLE") // AVAILABLE | OCCUPIED | NEEDS_ATTENTION
+  createdAt       DateTime      @default(now())
+  tenant          Tenant        @relation(fields: [tenantId], references: [id])
+  sessions        TableSession[]
+  waiterCalls     WaiterCall[]
+
+  @@unique([tenantId, tableNumber])
+  @@index([tenantId])
+}
+
+model TableSession {
+  id             String      @id @default(cuid())
+  tenantId       String
+  tableId        String
+  status         String      @default("OPEN") // OPEN | CLOSED
+  openedAt       DateTime    @default(now())
+  openedByUserId String?
+  closedAt       DateTime?
+  closedByUserId String?
+  tenant         Tenant      @relation(fields: [tenantId], references: [id])
+  table          DiningTable @relation(fields: [tableId], references: [id])
+  orders         Order[]
+  payments       Payment[]
+  waiterCalls    WaiterCall[]
+
+  @@index([tenantId, tableId])
+  @@index([tenantId, status])
+}
+
+model MenuCategory {
+  id        String     @id @default(cuid())
+  tenantId  String
+  name      String
+  sortOrder Int        @default(0)
+  isActive  Boolean    @default(true)
+  tenant    Tenant     @relation(fields: [tenantId], references: [id])
+  items     MenuItem[]
+
+  @@index([tenantId])
+}
+
+model MenuItem {
+  id          String    @id @default(cuid())
+  tenantId    String
+  categoryId  String
+  name        String
+  description String?
+  price       Int // whole IDR; never floating point
+  isAvailable Boolean   @default(true)
+  imageUrl    String?
+  station     String    @default("DEFAULT") // kitchen routing hint
+  archivedAt  DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  tenant      Tenant    @relation(fields: [tenantId], references: [id])
+  category    MenuCategory @relation(fields: [categoryId], references: [id])
+
+  @@index([tenantId, categoryId])
+}
+
+model Order {
+  id                   String      @id @default(cuid())
+  tenantId             String
+  tableSessionId       String
+  orderNumber          String
+  source               String      // CUSTOMER_QR | WAITER
+  status               String      // SUBMITTED | ACCEPTED | PREPARING | READY | SERVED | CANCELLED
+  notes                String?
+  subtotal             Int
+  adjustmentTotal      Int         @default(0)
+  total                Int
+  createdByUserId      String?
+  publicOrderTokenHash String      @unique
+  idempotencyKey       String
+  idempotencyPayloadHash String      @default("")
+  version              Int         @default(0)
+  createdAt            DateTime    @default(now())
+  updatedAt            DateTime    @updatedAt
+  tenant               Tenant      @relation(fields: [tenantId], references: [id])
+  tableSession         TableSession @relation(fields: [tableSessionId], references: [id])
+  items                OrderItem[]
+
+  @@unique([tenantId, idempotencyKey])
+  @@unique([tenantId, orderNumber])
+  @@index([tenantId, tableSessionId])
+  @@index([tenantId, status])
+}
+
+model OrderItem {
+  id                String  @id @default(cuid())
+  tenantId          String
+  orderId           String
+  menuItemId        String?
+  itemNameSnapshot  String
+  unitPriceSnapshot Int
+  quantity          Int
+  notes             String?
+  lineTotal         Int
+  station           String  @default("DEFAULT")
+  tenant            Tenant  @relation(fields: [tenantId], references: [id])
+  order             Order   @relation(fields: [orderId], references: [id])
+
+  @@index([tenantId, orderId])
+}
+
+model Payment {
+  id                  String    @id @default(cuid())
+  tenantId            String
+  tableSessionId      String
+  method              String    // CASH | QRIS_STATIC
+  status              String    // PENDING_VERIFICATION | PAID | REJECTED | REFUNDED
+  amount              Int
+  amountTendered      Int?
+  changeDue           Int?
+  receivedByUserId    String?
+  verifiedByUserId    String?
+  verifiedAt          DateTime?
+  externalReference   String?
+  note                String?
+  idempotencyKey      String
+  idempotencyPayloadHash String   @default("")
+  createdAt           DateTime  @default(now())
+  tenant              Tenant    @relation(fields: [tenantId], references: [id])
+  tableSession        TableSession @relation(fields: [tableSessionId], references: [id])
+
+  @@unique([tenantId, idempotencyKey])
+  @@index([tenantId, tableSessionId])
+  @@index([tenantId, status])
+}
+
+model Shift {
+  id            String    @id @default(cuid())
+  tenantId      String
+  cashierUserId String
+  status        String    @default("OPEN") // OPEN | CLOSED
+  openedAt      DateTime  @default(now())
+  openingCash   Int       @default(0)
+  closedAt      DateTime?
+  closingCash   Int?
+  expectedCash  Int?
+  variance      Int?
+  notes         String?
+  // JSON snapshot of reconciliation at close.
+  summary       String?
+  tenant        Tenant    @relation(fields: [tenantId], references: [id])
+
+  @@index([tenantId, status])
+  @@index([tenantId, openedAt])
+}
+
+model AuditLog {
+  id             String   @id @default(cuid())
+  tenantId       String
+  actorUserId    String?
+  actorLabel     String
+  action         String
+  entityType     String
+  entityId       String?
+  beforeSnapshot String?
+  afterSnapshot  String?
+  reason         String?
+  requestId      String
+  createdAt      DateTime @default(now())
+  tenant         Tenant   @relation(fields: [tenantId], references: [id])
+
+  @@index([tenantId, createdAt])
+}
+
+model WaiterCall {
+  id             String   @id @default(cuid())
+  tenantId       String
+  tableId        String
+  tableSessionId String?
+  note           String?
+  status         String   @default("OPEN") // OPEN | ACKNOWLEDGED
+  createdAt      DateTime @default(now())
+  tenant         Tenant   @relation(fields: [tenantId], references: [id])
+  table          DiningTable @relation(fields: [tableId], references: [id])
+  session        TableSession? @relation(fields: [tableSessionId], references: [id])
+
+  @@index([tenantId, status])
+}

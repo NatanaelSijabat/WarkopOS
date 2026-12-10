@@ -8,6 +8,7 @@ node_modules/
 *.db-wal
 *.db-shm
 *.tsbuildinfo
+apps/api/prisma/generated/
 dist/
 coverage/
 .DS_Store

@@ -30,6 +30,8 @@ export function authHeaders(session: AuthSession): Record<string, string> {
 }
 
 export async function reset() {
+  const { resetTestControls } = await import('../src/test-control');
+  resetTestControls();
   clearAllRateLimits();
   clearLoginAttempts();
   await db.auditLog.deleteMany();
