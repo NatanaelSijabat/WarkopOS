@@ -26,8 +26,9 @@ Open http://localhost:3000.
 
 ```powershell
 npm run typecheck     # TypeScript strict, API + web
-npm test              # creates test.db, applies integrity constraints, runs 30 integration tests
+npm test              # creates test.db, applies + verifies integrity constraints, runs 36 integration tests
 npm run build         # production Next.js build
+npm run db:verify     # checks that all three integrity indexes exist
 ```
 
 ## Architecture decisions for this build
@@ -55,3 +56,22 @@ npm run build         # production Next.js build
 - Production hosting, backup/restore rehearsal, owner/staff acceptance, pilot agreement.
 - `TRUST_PROXY` must stay 0 unless deployed behind a proxy that overwrites `X-Forwarded-For`.
 - Demo seed is refused unless `ALLOW_DEMO_SEED=1` and `NODE_ENV !== 'production'`; use `npm run db:seed` only.
+
+## Database lifecycle
+
+- Existing local DBs created with `db push`: `npm run db:generate` → `npm run db:push` → optional `npm run db:seed`.
+- Fresh DBs using canonical Prisma migrations: `npm run db:generate` → `npm run db:migrate` → optional `npm run db:seed`.
+- `migration_lock.toml` is `sqlite`. PostgreSQL requires a new migration baseline generated from a PostgreSQL datasource.
+- `npm run db:verify` must report all three partial unique indexes; it is also executed by `npm test` and `db:push`.
+- Official database architecture is documented in `docs/15-database-architecture.md`. PostgreSQL is canonical; SQLite is local-only.
+- Backup/restore and operational procedures are documented in `docs/16-backup-restore-and-operations.md`. Local validation commands are `npm run db:backup`, `npm run db:restore`, `npm run db:rehearsal:seed`, and `npm run db:rehearsal:verify`; they are prohibited on production or shared databases.
+- Browser E2E uses installed Chrome via CDP: `node scripts/browser-e2e.mjs` with `DATABASE_URL`, `ALLOW_NONLOCAL_DB=1`, `NODE_ENV=test`, `PG_CONTAINER`, and `PG_DISPOSABLE_DBS` set to a dedicated disposable DB. No new dependency is installed.
+- Role guides and acceptance records are in `docs/17-user-acceptance-testing.md`, `docs/18-operational-user-guide.md`, and `docs/19-known-usability-issues.md`. Real owner/staff acceptance remains BLOCKED until authorized participants are available.
+- PostgreSQL: `npm run db:generate:pg` then `npm run db:migrate:pg` applies the checked-in PostgreSQL migration history under `apps/api/prisma/postgresql/migrations/`.
+- Database scripts share `scripts/db-safety.mjs`: a missing `DATABASE_URL` fails immediately; a non-local URL is rejected unless `ALLOW_NONLOCAL_DB=1`; any value other than exactly `1` is rejected; `NODE_ENV=production` is always blocked in this stage. Guard errors never include credentials.
+- `db:push`, `db:migrate`, `db-constraints`, `db-verify`, `db:seed`, and `npm test` all use the same guard. Production migrations are not implemented or supported in this stage.
+- The M-6 test uses `setOrderStatusTransitionVersionOverride` only in `NODE_ENV=test`; it is reset in shared test reset, `afterEach`, and test `finally` blocks. It remains exported from a runtime module (see BUILD_STATUS §13) — do not call it outside tests.
+- PostgreSQL runtime verification was performed on a disposable local PostgreSQL 17.11 container. The Stage 1.3 defects and Stage 1.5 conditions were fixed and retested: **16/16 PostgreSQL tests pass** (BUILD_STATUS §§15–16). Production migrations remain unsupported and no pilot readiness is implied.
+- Test-only hooks live in `apps/api/src/test-control.ts`; production services import passive getters only. Setters refuse to run outside `NODE_ENV=test` and are reset between tests.
+- To run the PostgreSQL-only suite against a disposable database: set `DATABASE_URL` to that database, `ALLOW_NONLOCAL_DB=1`, `NODE_ENV=test`, `WARKOP_PG_VALIDATION=1`, generate a PostgreSQL Prisma Client from a PostgreSQL schema copy, then `bun test apps/api/tests/postgres.test.ts`. Restore the SQLite client afterward with `npm run db:generate`.
+- The checked-in migration history is SQLite-only; PostgreSQL needs a generated baseline. Production migrations remain unsupported.

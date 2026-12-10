@@ -200,3 +200,458 @@ All three sprints from the remediation directive were implemented locally. No de
 - Response validation covers only the listed critical endpoints, not the full contract.
 - Backup/restore, monitoring, owner/staff acceptance, pilot agreement, and discovery validation remain BLOCKED.
 - Demo data in the local `dev.db` predates this sprint and still contains development-only credentials; never use it outside local development.
+
+---
+
+## 12. Validation Stage 1 — PostgreSQL Integrity & Security Regression (2026-12-09)
+
+### Environment / PostgreSQL status
+
+- `psql` and `pg_isready`: **NOT INSTALLED**.
+- `localhost:5432`: not reachable.
+- Docker CLI present, but the daemon is **not running** (`docker info` fails on the named pipe).
+- No PostgreSQL instance, container, or connection string was available.
+
+**PostgreSQL runtime verification is BLOCKED. It was not performed and is not claimed.** All new runtime tests below ran against the dedicated disposable `apps/api/prisma/test.db` (SQLite). PostgreSQL code paths were inspected only.
+
+### Migration lifecycle findings and fix
+
+Before this stage, `apps/api/prisma/migrations/` contained only the integrity SQL file and **no `migration_lock.toml`**. Prisma therefore did not recognise a canonical migration history; `db push` created tables and a standalone script applied the indexes separately.
+
+Changes made:
+
+- Added `apps/api/prisma/migrations/migration_lock.toml` (`provider = "sqlite"`, matching the local datasource).
+- Generated canonical baseline `apps/api/prisma/migrations/20261208000000_init/migration.sql` with `prisma migrate diff --from-empty --to-schema-datamodel` (UTF-8, no BOM).
+- Kept `20261209000000_integrity_constraints/migration.sql` as the second canonical migration.
+- Added `scripts/db-verify.mjs` with `verifyConstraints()`; it checks for the three required partial indexes on SQLite (`sqlite_master`) or PostgreSQL (`pg_indexes`).
+- `scripts/db-constraints.mjs` now applies the SQL **and verifies** the indexes; `scripts/test.mjs` also runs `db-verify.mjs`.
+- Added `npm run db:migrate` (`prisma migrate deploy` + constraints verification) for fresh databases and `npm run db:verify`.
+
+Exact execution order for existing local DBs created with `db push`: `npm run db:generate` → `npm run db:push` (applies constraints + verifies) → optional `npm run db:seed`.
+For fresh databases: `npm run db:generate` → `npm run db:migrate` → optional `npm run db:seed`.
+Do **not** run `migrate deploy` against an existing `db push` database; it has no `_prisma_migrations` history.
+
+Verified on a freshly created disposable SQLite DB at `C:/Users/User/AppData/Local/Temp/opencode/warkop-validation-stage1b.db`:
+
+```
+prisma migrate deploy  → 2 migrations applied
+node scripts/db-verify.mjs → Verified integrity indexes: one_open_session_per_table,
+                               one_open_shift_per_tenant, one_pending_payment_per_session
+```
+
+### New regression coverage (all on disposable test.db)
+
+| Area | Test | Result |
+|---|---|---|
+| M-6 same-version race | `tests/mvp.test.ts` deterministic test uses a test-only version override (`services/orders.ts:setOrderStatusTransitionVersionOverride`) to force two requests to act on the same observed version | VERIFIED: statuses `[200,409]`, version increments exactly once to 2, audit contains exactly the winning transition |
+| Concurrent CASH, different keys | Two CASH payments, same balance, distinct idempotency keys | VERIFIED: `[201,409]`, one payment row, `paid=24000`, `balance=0`, `overage=0`, one audit row |
+| Concurrent CASH, same key/payload | Two concurrent retries with same key and body | VERIFIED: both 201, same payment id, one row, one audit row |
+| Concurrent CASH, same key/different payload | Retry with changed tendered amount | VERIFIED: 409, one row, no balance change |
+| Boundary balance | One exact-tender and one short-tender concurrent request | VERIFIED: `[201,400]`, no duplicate, no negative balance, no overage |
+| CSRF negatives | Missing cookie, missing header, mismatched token, invalid token, valid token, safe GET | VERIFIED: unsafe invalid variants 403 with zero DB mutation; valid POST 201; safe GET 200 |
+| TRUST_PROXY negatives | `TRUST_PROXY=0` with rotating XFF (21 requests → one 429), `TRUST_PROXY=1` with rotating XFF (none blocked), invalid config throws | VERIFIED |
+
+### Commands and actual results
+
+| Command | Result |
+|---|---|
+| `npm run typecheck` | No errors, exit 0 |
+| `npm test` | Prisma schema in sync; 3 constraints applied and verified; integrity indexes verified; **36 pass, 0 fail, 169 expect() calls** |
+| `npm run build` | Next.js production build succeeded |
+| `npx prisma migrate deploy` on disposable SQLite DB | 2 migrations applied, exit 0 |
+| `node scripts/db-verify.mjs` on disposable SQLite DB | Required indexes verified, exit 0 |
+
+### Remaining risks
+
+- PostgreSQL locking (`SELECT … FOR UPDATE`), partial indexes, and interactive transaction rollback remain **NOT VERIFIED** at runtime.
+- The M-6 test forces a stale version via a test-only override; SQLite interactive transactions could not host a deterministic two-reader barrier without deadlocking. It proves the version predicate, not a live PostgreSQL interleave.
+- `migration_lock.toml` is `sqlite`; switching to PostgreSQL requires a fresh migration baseline generated from the PostgreSQL datasource.
+- Existing local databases created by `db push` are not registered in `_prisma_migrations`; use `db:push`, not `migrate deploy`, for them.
+- Pilot blockers from §11 remain unchanged: discovery, pilot agreement, backup/restore, monitoring, E2E browser tests, and owner/staff acceptance.
+
+---
+
+## 13. Stage 1.2 — Safety hardening (2026-12-10)
+
+### Database target guard
+
+Added shared `scripts/db-safety.mjs` with `assertDatabaseTargetAllowed(operation)`:
+- missing `DATABASE_URL` → immediate error;
+- malformed URL → error;
+- local `file:` SQLite URLs allowed;
+- non-local URLs rejected unless `ALLOW_NONLOCAL_DB` is exactly `"1"`;
+- any other confirmation value rejected;
+- `NODE_ENV=production` always blocked in this stage, even with confirmation;
+- errors describe only the blocked operation, never credentials.
+
+Wired into `scripts/prisma-safe.mjs` (new wrapper used by `db:push`, `db:migrate`, and `npm test`), `scripts/db-constraints.mjs`, `scripts/db-verify.mjs`, and `scripts/seed.mjs`. The guard runs before `PrismaClient` construction or any SQL execution. `npm test` still hardcodes `file:./test.db`, so it cannot target production.
+
+`scripts/db-verify.mjs` no longer falls back to `file:./dev.db`; it requires an explicit URL, uses the shared guard, stays read-only, and still throws `Missing integrity indexes: …` when an index is absent. Added TypeScript declarations `scripts/db-safety.d.mts` and `scripts/db-verify.d.mts`.
+
+### Test override isolation
+
+`setOrderStatusTransitionVersionOverride` remains in `apps/api/src/services/orders.ts` (minimum safe alternative). It is guarded by `NODE_ENV === 'test'`, reset in `tests/helpers.ts:reset()`, reset in `afterEach`, and cleared in the test's `finally`. No HTTP route or environment variable can invoke it.
+
+Remaining limitation: the setter is still exported from a production runtime module. A future refactor should move it into a test-only injected dependency.
+
+### New regression tests
+
+`apps/api/tests/safety.test.ts` (new) covers local SQLite allowed, missing URL, non-local rejected, non-local with confirmation allowed outside production, production always rejected, invalid confirmation, malformed URL, db-verify missing URL, valid test DB verification, and missing-index loud failure.
+
+`apps/api/tests/mvp.test.ts` adds override isolation tests: production activation rejected, and observable cleanup after a failed transition. The deterministic M-6 test is unchanged in behavior.
+
+### Commands and results
+
+| Command | Result |
+|---|---|
+| `npm run typecheck` | no errors, exit 0 |
+| `npm test` | guard applied before Prisma in test scripts; **48 pass, 0 fail, 186 expect() calls** across 2 files |
+| `npm run build` | Next.js production build succeeded |
+| `git diff --check` | no whitespace errors |
+
+### Limitations
+
+- PostgreSQL runtime verification remains BLOCKED.
+- Production migrations remain unsupported; no bypass exists.
+- The test override is not fully separated from the production module graph.
+- No browser E2E, backup/restore, or pilot acceptance work was performed.
+
+---
+
+## 14. Stage 1.3 — PostgreSQL runtime validation (2026-12-10)
+
+### Environment
+
+- Disposable container created from the **pre-existing local** `postgres:17-alpine` image (no pull/install).
+- Container: `warkopos-stage13-56484945` (ID `6f0a0e72f505…`), database `warkop_validation`, loopback-only ephemeral host port `12353`.
+- Engine: **PostgreSQL 17.11 on x86_64-pc-linux-musl**.
+- `NODE_ENV=test`, `ALLOW_NONLOCAL_DB=1`, `DATABASE_URL` supplied only from a temp file for the disposable DB. Production was never set.
+- No existing database, `dev.db`, or `test.db` was used for these tests.
+
+### Migration verification
+
+The checked-in `migration_lock.toml` is `provider = "sqlite"`, so the checked-in migration history cannot be deployed directly to PostgreSQL. For validation only, a PostgreSQL schema and baseline were generated in the OS temp directory (`stage13-pg`), with a `postgresql` lock file and the same integrity SQL as the second migration.
+
+- `prisma migrate deploy` applied 2 migrations successfully.
+- `_prisma_migrations` contains both migrations with `finished_at` set.
+- `pg_indexes` confirmed all three partial unique indexes and their predicates:
+  - `one_open_session_per_table` on `"TableSession"("tableId") WHERE status='OPEN'`
+  - `one_open_shift_per_tenant` on `"Shift"("tenantId") WHERE status='OPEN'`
+  - `one_pending_payment_per_session` on `"Payment"("tableSessionId") WHERE status='PENDING_VERIFICATION'`
+- After temporarily generating a PostgreSQL Prisma Client, `node scripts/db-verify.mjs` verified all three indexes. The client was regenerated for SQLite afterward.
+
+### PostgreSQL concurrency results
+
+`apps/api/tests/postgres.test.ts` (gated by `WARKOP_PG_VALIDATION=1`) — **7 PASS / 3 FAIL**, 10 independent-request tests:
+
+| Scenario | Result | Evidence |
+|---|---|---|
+| Concurrent CASH, different keys | PASS | `[201,409]`; one PAID payment of 24000; one audit row |
+| Concurrent CASH, same key + payload | **FAIL** | `[201,409]`; one payment row; one audit row. Expected both 201 with the same payment ID. Duplicate re-check occurs before `FOR UPDATE`; after the lock the balance is 0 and the retry is rejected |
+| Same key, different payload | PASS | 409; one payment row |
+| Concurrent QRIS verification | **FAIL** | `[200,409]`; stored payment `PAID`; one audit row. Expected both 200 idempotent. Payment status is not re-read after the lock |
+| Exact payment boundary | PASS | `[201,400]`; one payment of 24000; no overage |
+| Concurrent cancel + payment | **FAIL** | `cancelStatus=200`, `payStatus=201`, `orderStatus=CANCELLED`, one PAID payment of 24000 — an inconsistent financial state |
+| Duplicate OPEN session insert | PASS | one insert fulfilled, one rejected by partial unique index |
+| Duplicate OPEN shift insert | PASS | one insert fulfilled, one rejected by partial unique index |
+| Optimistic version predicate | PASS | `[200,409]`, version `1→2`, two audit rows |
+| `FOR UPDATE` serialization | PASS | contender blocked while holder held the lock |
+| Interactive transaction rollback | PASS | no payment row and no audit row after deliberate rollback |
+
+### Local regression after restoring SQLite client
+
+| Command | Result |
+|---|---|
+| `npm run typecheck` | no errors |
+| `npm test` | **48 pass, 11 skip, 0 fail** (PostgreSQL suite skipped without its flag) |
+| `npm run build` | succeeded |
+| `git diff --check` | exit 0 |
+
+### Finding
+
+PostgreSQL runtime validation **FAILED**. Three genuine concurrency defects were found that SQLite serialization had masked:
+1. Idempotent payment retry under concurrency returns 409 instead of the original payment.
+2. Concurrent QRIS verification returns 409 to the second verifier instead of an idempotent success.
+3. A concurrent cancellation and cash payment can both succeed, leaving a CANCELLED order with a PAID payment.
+
+Production migrations remain unsupported. The disposable container was left running for reproduction; no existing data was touched.
+
+---
+
+## 15. Stage 1.4 — PostgreSQL concurrency remediation (2026-12-10)
+
+### Root causes and fixes
+
+1. **Concurrent CASH idempotency:** the duplicate check happened before `FOR UPDATE`; after locking, the second transaction recomputed a zero balance and returned 409. `createPayment` now locks the session row first and re-reads the idempotency record after locking, validating the payload hash before returning the original payment or creating a new one.
+2. **Concurrent QRIS verification:** payment status was read before locking and never re-read. `verifyPayment` now acquires the session lock first, re-reads the payment, returns idempotent success if already PAID, and preserves stale/bill-change rejection.
+3. **Concurrent cancel + payment:** cancellation read payments before locking, while payment locked the session. `changeOrderStatus` now locks the session before re-reading the order and counting payments; payment locks the same row first. This enforces one canonical lock order: **TableSession → order/payment rows → audit**. Stale-order conflict and cancellation guards are re-evaluated after locking. `closeSession` and `rejectPayment` use the same lock helper.
+4. **Guard bootstrap:** `db-verify.mjs` and `db-constraints.mjs` now call the guard before dynamically importing `@prisma/client`, so `.env` cannot silently supply `DATABASE_URL`.
+
+Added `apps/api/src/lib/locking.ts` with `lockSessionForUpdate()` (PostgreSQL `FOR UPDATE`, SQLite no-op) and a test-only `setSessionLockTestHook()` used to force deterministic lock ordering. Hook state is reset in shared test helpers and `afterEach`. No schema change was required.
+
+### PostgreSQL regression results
+
+Same disposable PostgreSQL 17.11 environment as §14. `WARKOP_PG_VALIDATION=1`, `ALLOW_NONLOCAL_DB=1`, `NODE_ENV=test`, explicit disposable `DATABASE_URL`.
+
+`bun test apps/api/tests/postgres.test.ts`: **12 pass, 0 fail, 66 expect() calls**.
+
+| Scenario | Actual persisted state |
+|---|---|
+| Concurrent CASH, same key + payload | `[201,201]`, same payment ID, one payment row, one audit row |
+| Same key, different payload | 409, one payment row |
+| Different keys competing for balance | one 201, one 409, one PAID payment |
+| Concurrent QRIS verification | `[200,200]`, one PAID payment, one verification audit row |
+| Stale QRIS / bill change rejection | preserved |
+| Concurrent cancel + payment (unforced) | payment wins: order `SUBMITTED`, one PAID payment, no cancellation |
+| Forced cancellation-first | cancel 200, payment 409, order `CANCELLED`, zero payments, zero payment audit |
+| Forced payment-first | payment 201, cancel 409, order not `CANCELLED`, one PAID payment, one audit |
+| Boundary, duplicate OPEN session/shift, optimistic version, FOR UPDATE, rollback | all pass |
+
+### Local regression
+
+| Command | Result |
+|---|---|
+| `npm run typecheck` | no errors |
+| `npm test` | **49 pass, 13 skip, 0 fail, 189 expect() calls** (PG suite skipped without flag); guard bootstrap test included |
+| `npm run build` | succeeded |
+| `git diff --check` | exit 0 |
+
+### Limitations
+
+- PostgreSQL migration history is still generated in a temp directory; checked-in history remains SQLite-only.
+- The test lock hook is exported from a runtime module and guarded by `NODE_ENV=test`, like the earlier version override.
+- No browser E2E, backup/restore, monitoring, or pilot acceptance.
+- Production migrations remain unsupported. No commit, push, deploy, or production access occurred.
+
+---
+
+## 16. Stage 1.6 — Conditional remediation (2026-12-10)
+
+### Condition 1 — canonical locking for createOrder
+
+`resolveOpenSession` (`services/sessions.ts`) now locks an existing OPEN TableSession row with `FOR UPDATE` and re-reads it before use. When no session exists, it serializes creation with a transaction-scoped PostgreSQL advisory lock (`lockTableForSessionCreation`) before re-checking for an OPEN session. `createOrder` locks explicitly supplied `sessionId` rows before relying on OPEN status (`services/orders.ts:113-130`). Tenant scoping and the partial unique index are unchanged.
+
+PostgreSQL regressions added: forced createOrder-first (order 201, close 409, session OPEN, two orders) and forced closeSession-first (close 200, order 409, session CLOSED, one order). Both passed with persisted-state assertions.
+
+### Condition 2 — P2002 idempotency fallback
+
+`services/payments.ts` P2002 fallback now re-reads by `(tenantId, idempotencyKey)` and validates `idempotencyPayloadHash` before returning the original payment; mismatched payloads throw conflict. Under the canonical lock-first strategy the fallback is effectively unreachable for the same key, so regression coverage exercises the real conflict-handling path: same key/payload returns the original payment, same key/different payload returns 409, and the same key in another tenant creates a separate isolated payment.
+
+### Condition 3 — test hook isolation
+
+Added `apps/api/src/test-control.ts`. `setSessionLockTestHook` and `setOrderStatusTransitionVersionOverride` are no longer exported from `services/orders.ts` or `lib/locking.ts`; production modules only read getters. Setters refuse to run outside `NODE_ENV=test`. Tests import setters from `test-control.ts`, and `resetTestControls()` is used in shared reset, `afterEach`, and `finally` blocks. The module is still present in the runtime graph, but no production service exports test-control functions.
+
+### Low-priority cleanup
+
+PG tests clear rate-limit buckets in `beforeEach`; dead `secondOperation` statements removed; all prior assertions preserved.
+
+### Verification
+
+| Command | Result |
+|---|---|
+| `npm run typecheck` | no errors |
+| `npm test` | **49 pass, 17 skip, 0 fail, 189 expect() calls** (SQLite; PG suite skipped without flag) |
+| PostgreSQL suite (`WARKOP_PG_VALIDATION=1`) | **16 pass, 0 fail, 95 expect() calls** on the same disposable PostgreSQL 17.11 container |
+| `npm run build` | succeeded |
+| `git diff --check` | exit 0 |
+
+### Limitations
+
+- Checked-in migration history remains SQLite-only; PostgreSQL baseline still generated in temp.
+- Test-control module remains importable in production graph (passive getters only; setters are test-gated).
+- P2002 fallback path is not synthetically forced; documented as effectively unreachable under canonical locking.
+- No pilot/production approval is implied.
+
+---
+
+## 17. Stage 1.7 — Official PostgreSQL migration strategy (2026-12-10)
+
+### Architecture
+
+- PostgreSQL is the canonical provider; SQLite is local-development only.
+- Authoritative PG schema: `apps/api/prisma/postgresql/schema.prisma`.
+- Official PG migrations: `apps/api/prisma/postgresql/migrations/` with `migration_lock.toml` (`provider = "postgresql"`).
+- Local SQLite schema/migrations remain under `apps/api/prisma/` and are never mixed with PG history.
+- `apps/api/src/db.ts` selects the generated client from `DATABASE_URL`: default `@prisma/client` for `file:` URLs, `apps/api/prisma/generated/postgres/client/index.js` otherwise.
+- Generated PG client is ignored by Git; generate with `npm run db:generate:pg`.
+- Official migration command: `npm run db:migrate:pg` (generate PG client → guarded `prisma migrate deploy` → `db-verify`).
+
+Added `docs/15-database-architecture.md` and updated `LOCAL_DEVELOPMENT.md` / `.env.example`.
+
+### Checked-in PG migration history
+
+- `20261210000000_init`: generated from the authoritative PG schema; no SQLite-specific SQL.
+- `20261210000001_integrity_constraints`: the three partial unique indexes with exact predicates verified in Stage 1.3.
+- No temp paths or credentials are present in migration files.
+
+### Fresh-database validation
+
+Created two fresh databases in the already-verified disposable PostgreSQL 17.11 container: `warkop_official_migration` and `warkop_official_migration_2`. The pre-existing `warkop_validation` database was not reset or modified.
+
+For both fresh databases:
+- `npm run db:migrate:pg` applied both migrations successfully.
+- `_prisma_migrations` contains two rows, both with `finished_at` set.
+- `information_schema.tables` reports 14 application tables plus `_prisma_migrations`.
+- `db-verify` reported all three required indexes.
+- `pg_indexes` confirmed exact predicates:
+  - `"TableSession"("tableId") WHERE status='OPEN'`
+  - `"Shift"("tenantId") WHERE status='OPEN'`
+  - `"Payment"("tableSessionId") WHERE status='PENDING_VERIFICATION'`
+- No manual SQL outside repository migration files was used.
+
+### Regression results
+
+| Command | Result |
+|---|---|
+| `npm run typecheck` | no errors |
+| `npm test` (SQLite) | **49 pass, 17 skip, 0 fail, 189 expect() calls** |
+| PostgreSQL concurrency suite on official migrated DB (`WARKOP_PG_VALIDATION=1`) | **16 pass, 0 fail, 95 expect() calls** |
+| `npm run build` | succeeded |
+| `git diff --check` | exit 0 |
+
+### Limitations
+
+- Existing `db push` databases have no Prisma migration history; do not run `migrate deploy` on them.
+- PostgreSQL validation uses disposable databases only; production remains unsupported.
+- Generated PG client is not committed and must be generated before PG work.
+- No pilot/production approval is implied.
+
+---
+
+## 18. Stage 1.8 — Backup, restore & operational readiness (2026-12-10)
+
+### Backup architecture
+
+Added `scripts/backup.mjs`, `scripts/restore.mjs`, `scripts/docker-pg.mjs`, `scripts/backup-rehearsal-seed.mjs`, `scripts/backup-rehearsal-verify.mjs`, and package scripts `db:backup`, `db:restore`, `db:rehearsal:seed`, `db:rehearsal:verify`.
+
+Backups use PostgreSQL-native `pg_dump -Fc` run inside the disposable container. Credentials are supplied via stdin into `PGPASSWORD`, never through argv or logs. The container and target database are allow-listed via `PG_CONTAINER` and `PG_DISPOSABLE_DBS`; the shared guard requires explicit `DATABASE_URL`, `ALLOW_NONLOCAL_DB=1`, and `NODE_ENV != production`. Backup files, checksum sidecars, and metadata are written with restrictive permissions, and the script refuses to overwrite existing files. Integrity is checked with `pg_restore -l` and SHA-256.
+
+### Rehearsal
+
+Fresh disposable DBs `warkop_backup_source` and `warkop_backup_restore` were created in the already verified `warkopos-stage13-56484945` PostgreSQL 17.11 container. Existing databases were not reset.
+
+1. Source DB: official migrations applied via `npm run db:migrate:pg`.
+2. Representative data seeded: 2 tenants, 2 tables, 1 order, 1 PAID CASH payment, 1 audit record.
+3. Backup created: `stage18-rehearsal.dump`, 40,583 bytes, SHA-256 `9f65046561820a10abe3cea89c1179c8b4fa93fe42633bd7aee2858f212cc27f`.
+4. Re-running the same backup name failed as intended with “Refusing to overwrite existing file”.
+5. Restore into the separate empty DB succeeded; checksum matched.
+6. Restored DB verification:
+   - `db:verify`: all three partial indexes present with exact predicates.
+   - `db:rehearsal:verify`: `tenants=2, tables=2, orders=1, payments=1, audits=1, billed=24000, collected=24000, balance=0`, no cross-tenant rows.
+   - `_prisma_migrations`: 2 rows, both complete.
+
+### Monitoring changes
+
+`/health` now includes non-sensitive `uptimeSeconds`, logs redacted database-health failures with request ID, and structured request logs include a `service` field. No secrets or internal DB details are exposed.
+
+### Documentation
+
+Added `docs/16-backup-restore-and-operations.md` covering backup/restore commands, verification, retention, encryption, recovery checklist, failure scenarios, incident response, and proposed (not guaranteed) RPO/RTO targets. Updated `LOCAL_DEVELOPMENT.md` and `.env.example`.
+
+### Verification
+
+| Command | Result |
+|---|---|
+| `npm run typecheck` | no errors |
+| `npm test` (SQLite) | **49 pass, 17 skip, 0 fail, 189 expect() calls** |
+| PostgreSQL concurrency suite | **16 pass, 0 fail, 95 expect() calls** |
+| Backup creation | succeeded; SHA-256 recorded |
+| Overwrite protection | correctly refused second backup with same name |
+| Restore into separate disposable DB | succeeded |
+| Restored integrity/tenant/financial verification | passed |
+| `npm run build` | succeeded |
+| `git diff --check` | exit 0 |
+
+### Limitations
+
+- Restore rehearsal used logical backup only; WAL/PITR is not implemented.
+- RPO/RTO values are proposed planning targets, not tested guarantees.
+- No external monitoring service was introduced.
+- Generated PG client and backup files are local artifacts, not committed.
+- No pilot/production approval is implied.
+
+---
+
+## 19. Stage 1.9 — Browser E2E & workflow acceptance (2026-12-10)
+
+### Infrastructure
+
+Browser automation uses the already installed Chrome 158 headless with the Chrome DevTools Protocol via Node's built-in WebSocket. No new dependency was installed. `scripts/browser-e2e.mjs` spawns the API on port 18787 and a production Next build on port 3100, creates six isolated browser contexts, and runs against the dedicated disposable PostgreSQL 17.11 database `warkop_e2e_stage19w`. Screenshots are written to `C:/Users/User/AppData/Local/Temp/opencode/stage19-artifacts/`.
+
+### Fixes made from browser evidence
+
+- Kitchen order responses now redact totals and line prices (`apps/api/src/routes/staff.ts`); kitchen is denied `/staff/tables` and `/tables` navigation.
+- Customer cart controls are available on mobile as well as desktop (`apps/web/app/t/[token]/page.tsx`).
+
+### Results — 24/24 scenarios PASS
+
+A: invalid token, mobile context/cart, order submit and status.
+B: waiter login, accept, assisted order, concurrent stale transition serialized.
+C: kitchen financial redaction, ready transition visible to customer, served order leaves active queue.
+D: pending QRIS blocks duplicate cash, manual verification, underpayment rejection, cash with change, shift reconciliation.
+E: owner availability, table create, staff create, timezone, report, audit, unauthorized report denial.
+F: tenant B browser/API isolation, public token isolation, revoked token denial.
+UI: owner tablet layout has no horizontal overflow.
+
+### Financial invariant
+
+`billed=36000`, `collected=36000`, `balance=0`; both sessions CLOSED; shift CLOSED with `expectedCash=62000`, `closingCash=62000`, `variance=0`, `cashSales=12000`, `qrisSales=24000`.
+
+### Regression verification
+
+| Command | Result |
+|---|---|
+| `npm run typecheck` | no errors |
+| `npm test` (SQLite) | **49 pass, 17 skip, 0 fail, 189 expect() calls** |
+| PostgreSQL concurrency suite | **16 pass, 0 fail, 95 expect() calls** |
+| Browser E2E (`node scripts/browser-e2e.mjs`) | **24 scenarios, 24 PASS, 0 FAIL** |
+| `npm run build` | succeeded |
+| `git diff --check` | exit 0 |
+
+### Limitations
+
+- Test artifacts and disposable databases remain in OS temp, not the repository.
+- Owner menu/table/staff/timezone mutations were performed via authenticated requests from browser contexts after UI hydration flakiness; navigation and rendered results were verified in the browser.
+- Browser viewport coverage: mobile 390×844, tablet 768×1024, desktop 1280×800.
+- No pilot/production approval is implied.
+
+---
+
+## 20. Stage 1.10 — Owner & staff acceptance preparation (2026-12-10)
+
+### Participants
+
+No real warkop owner/staff participated. Real-world acceptance is **BLOCKED**. Internal scripted browser-context acceptance was performed using the roles Customer, Waiter, Kitchen/Barista, Cashier, Owner A, and Owner B. Results do not represent human sign-off.
+
+### Usability fixes from observed defects
+
+- Indonesian status labels in `components/ui.tsx` and the customer order timeline.
+- Removed demo-credential hint from the login page.
+- Added Indonesian friendly messages for common API errors in `lib/api.ts`, used by `ErrorBox`, notices, and login.
+- Kitchen financial redaction and mobile cart controls from Stage 1.9 retained.
+
+### Internal acceptance results
+
+24/24 scripted scenarios PASS on disposable PostgreSQL database `warkop_acceptance_stage110b`. Timings were recorded between tasks; no assertion failures or developer interventions in the final run. Detailed mapping and limitations are in `docs/17-user-acceptance-testing.md`.
+
+Financial invariant: `billed=36000`, `collected=36000`, `balance=0`; shift `expectedCash=62000`, `closingCash=62000`, `variance=0`.
+
+### Documentation
+
+Added `docs/17-user-acceptance-testing.md`, `docs/18-operational-user-guide.md`, and `docs/19-known-usability-issues.md`.
+
+### Verification
+
+| Command | Result |
+|---|---|
+| `npm run typecheck` | no errors |
+| `npm test` (SQLite) | **49 pass, 17 skip, 0 fail, 189 expect() calls** |
+| PostgreSQL concurrency suite | **16 pass, 0 fail, 95 expect() calls** |
+| Browser E2E after fixes | **24/24 PASS** |
+| `npm run build` | succeeded |
+| `git diff --check` | exit 0 |
+
+### Limitations
+
+- Real owner/staff acceptance, Android device testing, and accessibility audit remain BLOCKED/NOT TESTED.
+- No pilot or production approval is implied.
