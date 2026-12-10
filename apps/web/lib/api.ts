@@ -1,3 +1,25 @@
+const ERROR_TRANSLATIONS: Array<[RegExp, string]> = [
+  [/already awaiting verification/i, 'Masih ada pembayaran QRIS yang menunggu verifikasi. Selesaikan atau tolak dulu.'],
+  [/at least equal to the bill/i, 'Uang tunai harus minimal sama dengan total tagihan.'],
+  [/invalid email or password/i, 'Email atau kata sandi salah.'],
+  [/no outstanding balance/i, 'Tagihan ini sudah lunas.'],
+  [/bill changed after payment/i, 'Tagihan berubah setelah pembayaran dibuat. Periksa ulang sebelum verifikasi.'],
+  [/session is closed/i, 'Sesi meja sudah ditutup.'],
+  [/cannot cancel an order with recorded/i, 'Pesanan tidak bisa dibatalkan karena sudah ada pembayaran.'],
+  [/too many failed login attempts/i, 'Terlalu banyak percobaan masuk gagal. Tunggu sebentar lalu coba lagi.'],
+  [/cross-origin request rejected|invalid csrf token/i, 'Sesi keamanan berakhir. Muat ulang halaman lalu coba lagi.'],
+];
+
+export function friendlyMessage(error: unknown): string {
+  if (!(error instanceof ApiError)) {
+    return error instanceof Error ? error.message : 'Terjadi masalah. Coba lagi.';
+  }
+  for (const [pattern, message] of ERROR_TRANSLATIONS) {
+    if (pattern.test(error.message)) return message;
+  }
+  return error.message;
+}
+
 export class ApiError extends Error {
   constructor(
     public readonly status: number,

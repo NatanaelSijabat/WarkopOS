@@ -232,7 +232,7 @@ export default function CustomerOrderPage() {
             </div>
           </section>
 
-          <aside className="hidden lg:block">
+          <aside className="block">
             <CartPanel
               cart={cart}
               notes={notes}
@@ -291,7 +291,7 @@ function CartPanel({
   submit: () => void;
 }) {
   return (
-    <div className="card sticky top-20 p-5">
+    <div className="card p-5 lg:sticky lg:top-20">
       <h2 className="text-base font-bold">Keranjang</h2>
       {error !== null && <div className="mt-3"><ErrorBox error={error} /></div>}
       {cart.length === 0 ? (

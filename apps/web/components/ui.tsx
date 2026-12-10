@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { ApiError, rupiah } from '@/lib/api';
+import { friendlyMessage, rupiah } from '@/lib/api';
 
 const statusStyles: Record<string, string> = {
   SUBMITTED: 'bg-amber-50 text-amber-700 ring-1 ring-amber-200',
@@ -22,10 +22,32 @@ const statusStyles: Record<string, string> = {
   INACTIVE: 'bg-slate-100 text-slate-600 ring-1 ring-slate-200',
 };
 
+const statusLabels: Record<string, string> = {
+  SUBMITTED: 'Dikirim',
+  ACCEPTED: 'Diterima',
+  PREPARING: 'Dibuat',
+  READY: 'Siap',
+  SERVED: 'Tersaji',
+  CANCELLED: 'Dibatalkan',
+  PAID: 'Lunas',
+  PENDING_VERIFICATION: 'Menunggu verifikasi',
+  REJECTED: 'Ditolak',
+  OPEN: 'Buka',
+  CLOSED: 'Tutup',
+  AVAILABLE: 'Tersedia',
+  OCCUPIED: 'Terisi',
+  NEEDS_ATTENTION: 'Perlu bantuan',
+  ACTIVE: 'Aktif',
+  INACTIVE: 'Nonaktif',
+};
+
 export function StatusBadge({ status }: { status: string }) {
   return (
-    <span className={`badge ${statusStyles[status] ?? 'bg-slate-100 text-slate-600'}`}>
-      {status.replaceAll('_', ' ')}
+    <span
+      data-status={status}
+      className={`badge ${statusStyles[status] ?? 'bg-slate-100 text-slate-600'}`}
+    >
+      {statusLabels[status] ?? status.replaceAll('_', ' ')}
     </span>
   );
 }
@@ -50,7 +72,7 @@ export function EmptyState({ title, hint }: { title: string; hint?: string }) {
 }
 
 export function ErrorBox({ error, onRetry }: { error: unknown; onRetry?: () => void }) {
-  const message = error instanceof ApiError ? error.message : error instanceof Error ? error.message : 'Gagal memuat data';
+  const message = friendlyMessage(error);
   return (
     <div className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800">
       <p className="font-semibold">Terjadi masalah</p>
@@ -99,10 +121,7 @@ export function useNotice() {
     notice,
     ok: (text: string) => setNotice({ kind: 'ok', text }),
     fail: (error: unknown) =>
-      setNotice({
-        kind: 'error',
-        text: error instanceof Error ? error.message : 'Operasi gagal',
-      }),
+      setNotice({ kind: 'error', text: friendlyMessage(error) }),
   };
 }
 

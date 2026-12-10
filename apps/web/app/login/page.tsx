@@ -2,7 +2,7 @@
 
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
-import { api, ApiError } from '@/lib/api';
+import { api, friendlyMessage } from '@/lib/api';
 
 export default function LoginPage() {
   const router = useRouter();
@@ -20,7 +20,7 @@ export default function LoginPage() {
       router.replace('/dashboard');
       router.refresh();
     } catch (cause) {
-      setError(cause instanceof ApiError ? cause.message : 'Gagal masuk. Coba lagi.');
+      setError(friendlyMessage(cause));
     } finally {
       setBusy(false);
     }
@@ -69,7 +69,7 @@ export default function LoginPage() {
           </button>
         </form>
         <p className="mt-4 text-center text-xs text-muted">
-          Demo lokal: <code>owner@warkop.demo</code> / <code>password123</code>
+          Belum memiliki akun? Hubungi pemilik warkop untuk dibuatkan akun staf.
         </p>
       </div>
     </main>

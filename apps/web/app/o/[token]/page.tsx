@@ -20,6 +20,13 @@ interface PublicOrder {
 }
 
 const STEPS = ['SUBMITTED', 'ACCEPTED', 'PREPARING', 'READY', 'SERVED'];
+const STEP_LABELS: Record<string, string> = {
+  SUBMITTED: 'Dikirim',
+  ACCEPTED: 'Diterima',
+  PREPARING: 'Dibuat',
+  READY: 'Siap',
+  SERVED: 'Tersaji',
+};
 
 export default function OrderStatusPage() {
   const { token } = useParams<{ token: string }>();
@@ -82,7 +89,7 @@ export default function OrderStatusPage() {
                   {i <= index ? '✓' : i + 1}
                 </span>
                 <span className="text-center text-[10px] font-medium text-muted">
-                  {step.replaceAll('_', ' ')}
+                  {STEP_LABELS[step] ?? step}
                 </span>
               </div>
             ))}
