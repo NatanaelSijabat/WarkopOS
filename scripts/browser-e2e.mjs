@@ -117,6 +117,7 @@ function record(id, status, details = '') {
   lastTaskAt = Date.now();
   const entry = { id, status, details, elapsedMs };
   results.push(entry);
+  if (status === 'FAIL') process.exitCode = 1;
   console.log(`${id}: ${status} (${elapsedMs} ms)${details ? ` — ${details}` : ''}`);
 }
 
@@ -333,7 +334,10 @@ async function login(page, email, marker) {
     `document.getElementById('email')?.value === ${JSON.stringify(email)} && document.getElementById('password')?.value === 'password123'`,
     'login fields populated',
   );
-  assert(await page.eval(`document.querySelector('form')?.requestSubmit() !== undefined || true`), 'login submit failed');
+  assert(
+    await page.eval(`(() => { const form = document.querySelector('form'); if (!form || typeof form.requestSubmit !== 'function') return false; form.requestSubmit(); return true; })()`),
+    'login submit failed',
+  );
   await page.waitFor(`location.pathname === '/dashboard'`, 'dashboard redirect');
   await page.waitText(marker);
 }
@@ -698,7 +702,10 @@ async function main() {
     await db.$disconnect();
   }
 
-  console.log(JSON.stringify({ ok: true, artifacts: ARTIFACTS, results }));
+  const failedResults = results.filter((result) => result.status === 'FAIL');
+  const ok = failedResults.length === 0;
+  if (!ok) process.exitCode = 1;
+  console.log(JSON.stringify({ ok, artifacts: ARTIFACTS, results }));
 }
 
 main()

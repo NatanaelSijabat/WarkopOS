@@ -19,10 +19,11 @@ function requireToken(token: string | undefined): string {
   return token;
 }
 
-const menuLimit = rateLimit({ keyPrefix: 'public-menu', limit: 120, windowMs: 60_000 });
-const orderLimit = rateLimit({ keyPrefix: 'public-order', limit: 30, windowMs: 60_000 });
-const statusLimit = rateLimit({ keyPrefix: 'public-status', limit: 120, windowMs: 60_000 });
-const waiterLimit = rateLimit({ keyPrefix: 'public-waiter', limit: 20, windowMs: 60_000 });
+const byToken = (c: { req: { param(name: string): string } }) => c.req.param('token');
+const menuLimit = rateLimit({ keyPrefix: 'public-menu', limit: 120, windowMs: 60_000, keyDimension: byToken });
+const orderLimit = rateLimit({ keyPrefix: 'public-order', limit: 30, windowMs: 60_000, keyDimension: byToken });
+const statusLimit = rateLimit({ keyPrefix: 'public-status', limit: 120, windowMs: 60_000, keyDimension: byToken });
+const waiterLimit = rateLimit({ keyPrefix: 'public-waiter', limit: 20, windowMs: 60_000, keyDimension: byToken });
 
 publicRoutes.get('/tables/:token/menu', menuLimit, async (c) => {
   const token = requireToken(c.req.param('token'));

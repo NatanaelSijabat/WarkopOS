@@ -65,6 +65,15 @@ export const ownerGuard: MiddlewareHandler<AppEnv> = async (c, next) => {
   await next();
 };
 
+/** Deterministic primary-tenant selection for multi-membership users (earliest membership wins). */
+export function sortMembershipsDeterministically<T extends { tenantId: string; createdAt: Date }>(
+  memberships: readonly T[],
+): T[] {
+  return [...memberships].sort(
+    (a, b) => a.createdAt.getTime() - b.createdAt.getTime() || a.tenantId.localeCompare(b.tenantId),
+  );
+}
+
 export const authMiddleware = createMiddleware<AppEnv>(async (c, next) => {
   const token = getCookie(c, COOKIE_NAME);
   if (!token) throw unauthorized();
@@ -78,7 +87,9 @@ export const authMiddleware = createMiddleware<AppEnv>(async (c, next) => {
   }
 
   const requestedTenant = c.req.query('tenant');
-  const memberships = session.user.memberships.filter((m) => m.status === 'ACTIVE');
+  const memberships = sortMembershipsDeterministically(
+    session.user.memberships.filter((m) => m.status === 'ACTIVE'),
+  );
   const membership = requestedTenant
     ? memberships.find((m) => m.tenantId === requestedTenant)
     : memberships[0];

@@ -107,9 +107,11 @@ export default function TablesPage() {
                 <div className="mt-4">
                   <p className="text-[11px] text-muted">Sesi dibuka {dateTime(table.openSession.openedAt)}</p>
                   <p className="mt-1 text-sm font-bold text-brand-700">{rupiah(table.openSession.balance)}</p>
-                  <Link href={`/bills?session=${table.openSession.id}`} className="mt-2 block text-xs font-semibold text-brand-600">
-                    Lihat bill →
-                  </Link>
+                  {me && ['OWNER', 'MANAGER', 'CASHIER'].includes(me.role) && (
+                    <Link href={`/bills?session=${table.openSession.id}`} className="mt-2 block text-xs font-semibold text-brand-600">
+                      Lihat bill →
+                    </Link>
+                  )}
                 </div>
               ) : (
                 <p className="mt-4 text-xs text-muted">Tidak ada sesi aktif.</p>

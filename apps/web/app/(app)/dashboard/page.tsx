@@ -97,7 +97,7 @@ export default function DashboardPage() {
                 <div key={order.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line px-3 py-2.5">
                   <div>
                     <p className="text-sm font-semibold">{order.orderNumber}</p>
-                    <p className="text-xs text-muted">{order.table} · {order.items.length} item · {rupiah(order.total)}</p>
+                    <p className="text-xs text-muted">{order.table} · {order.items.length} item{order.total !== null ? ` · ${rupiah(order.total)}` : ''}</p>
                   </div>
                   <StatusBadge status={order.status} />
                 </div>

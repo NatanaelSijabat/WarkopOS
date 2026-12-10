@@ -243,8 +243,11 @@ export async function rejectPayment(
       where: { id: input.paymentId, tenantId: input.tenantId },
     });
     if (!payment) throw notFound('Payment not found');
-    if (payment.status === 'REJECTED' || payment.status === 'PAID') {
+    if (payment.status === 'REJECTED') {
       return { payment, idempotent: true };
+    }
+    if (payment.status === 'PAID') {
+      throw conflict('Payment already verified; an audited refund is required');
     }
     if (payment.status !== 'PENDING_VERIFICATION') throw conflict('Payment is not pending');
     const rejected = await tx.payment.update({

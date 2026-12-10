@@ -491,7 +491,7 @@ describePG('PostgreSQL runtime validation', () => {
     try {
       const [a, b] = await Promise.all([
         patchJson(`/api/staff/orders/${order!.id}/status`, { status: 'PREPARING' }, owner),
-        patchJson(`/api/staff/orders/${order!.id}/status`, { status: 'CANCELLED' }, owner),
+        patchJson(`/api/staff/orders/${order!.id}/status`, { status: 'CANCELLED', reason: 'race test' }, owner),
       ]);
       expect([a.status, b.status].sort()).toEqual([200, 409]);
       const final = await db.order.findUnique({ where: { id: order!.id } });

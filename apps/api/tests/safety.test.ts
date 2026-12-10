@@ -129,4 +129,18 @@ describe('db-verify fail-fast behavior', () => {
     const emptyDb: VerifyDb = { $queryRawUnsafe: async () => [] };
     await expect(verifyConstraints(emptyDb)).rejects.toThrow(/Missing integrity indexes/);
   });
+
+  it('fails loudly when an index name exists but its definition is wrong', async () => {
+    const wrongDb = {
+      $queryRawUnsafe: async () =>
+        REQUIRED_INDEXES.map((name) => ({
+          name,
+          table_name: 'WrongTable',
+          definition: `CREATE UNIQUE INDEX ${name} ON WrongTable (id)`,
+        })),
+    };
+    await expect(verifyConstraints(wrongDb as unknown as VerifyDb)).rejects.toThrow(
+      /Invalid integrity index definitions/,
+    );
+  });
 });

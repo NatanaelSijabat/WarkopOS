@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   api,
   dateTime,
@@ -151,7 +151,7 @@ export default function OrdersPage() {
                   <span className="text-sm font-semibold">{order.table}</span>
                   <StatusBadge status={order.status} />
                 </div>
-                <p className="mt-1 text-xs text-muted">{order.orderNumber} · {order.items.length} item · {rupiah(order.total)}</p>
+                <p className="mt-1 text-xs text-muted">{order.orderNumber} · {order.items.length} item{order.total !== null ? ` · ${rupiah(order.total)}` : ''}</p>
               </button>
             ))
           )}
@@ -176,12 +176,14 @@ export default function OrdersPage() {
                       <p className="font-medium">{item.quantity}× {item.name}</p>
                       {item.notes && <p className="text-xs text-muted">{item.notes}</p>}
                     </div>
-                    <span className="font-semibold">{rupiah(item.lineTotal)}</span>
+                    {item.lineTotal !== null && <span className="font-semibold">{rupiah(item.lineTotal)}</span>}
                   </div>
                 ))}
               </div>
               {active.notes && <p className="mt-3 text-sm text-muted">Catatan: {active.notes}</p>}
-              <div className="mt-3 flex justify-end text-base font-bold">Total {rupiah(active.total)}</div>
+              {active.total !== null && (
+                <div className="mt-3 flex justify-end text-base font-bold">Total {rupiah(active.total)}</div>
+              )}
 
               {canManage && !['SERVED', 'CANCELLED'].includes(active.status) && (
                 <div className="mt-5 flex flex-wrap gap-2 border-t border-line pt-4">
@@ -226,6 +228,9 @@ function CreateOrder({
   const [lines, setLines] = useState<Record<string, number>>({});
   const [notes, setNotes] = useState('');
   const [busy, setBusy] = useState(false);
+  const onErrorRef = useRef(onError);
+  onErrorRef.current = onError;
+  const submitIntentRef = useRef<{ key: string; fingerprint: string } | null>(null);
 
   useEffect(() => {
     Promise.all([api<{ tables: StaffTable[] }>('/staff/tables'), api<StaffMenu>('/staff/menu')])
@@ -234,8 +239,8 @@ function CreateOrder({
         setMenu(menuData);
         setTableId(tableData.tables[0]?.id ?? '');
       })
-      .catch(onError);
-  }, [onError]);
+      .catch((cause) => onErrorRef.current(cause));
+  }, []);
 
   const selected = Object.entries(lines).filter(([, qty]) => qty > 0);
   const total = selected.reduce((sum, [id, qty]) => {
@@ -247,13 +252,21 @@ function CreateOrder({
     if (!tableId || selected.length === 0) return;
     setBusy(true);
     try {
+      const items = selected
+        .map(([menuItemId, quantity]) => ({ menuItemId, quantity }))
+        .sort((a, b) => a.menuItemId.localeCompare(b.menuItemId));
+      const fingerprint = JSON.stringify({ tableId, notes: notes || null, items });
+      if (!submitIntentRef.current || submitIntentRef.current.fingerprint !== fingerprint) {
+        submitIntentRef.current = { key: newIdempotencyKey('waiter'), fingerprint };
+      }
       await post('/staff/orders', {
         tableId,
         source: 'WAITER',
         notes: notes || undefined,
-        idempotencyKey: newIdempotencyKey('waiter'),
-        items: selected.map(([menuItemId, quantity]) => ({ menuItemId, quantity })),
+        idempotencyKey: submitIntentRef.current.key,
+        items,
       });
+      submitIntentRef.current = null;
       onCreated();
     } catch (cause) {
       onError(cause);

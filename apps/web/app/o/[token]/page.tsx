@@ -3,12 +3,11 @@
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useEffect, useState } from 'react';
-import { api, dateTime, rupiah } from '@/lib/api';
+import { api, dateTime, rupiah, setTenantTimezone } from '@/lib/api';
 import { ErrorBox, Loading, StatusBadge } from '@/components/ui';
 
 interface PublicOrder {
   order: {
-    id: string;
     orderNumber: string;
     status: string;
     notes: string | null;
@@ -17,6 +16,32 @@ interface PublicOrder {
     table: string;
     items: Array<{ name: string; quantity: number; notes: string | null; lineTotal: number }>;
   };
+  businessTimezone: string;
+}
+
+function findMenuTokenForOrder(statusToken: string): string | null {
+  try {
+    for (let i = 0; i < localStorage.length; i += 1) {
+      const key = localStorage.key(i);
+      if (!key?.startsWith('warkop-order-')) continue;
+      const raw = localStorage.getItem(key);
+      if (!raw) continue;
+      let savedToken = raw;
+      try {
+        const parsed: unknown = JSON.parse(raw);
+        if (typeof parsed === 'object' && parsed !== null) {
+          const tokenValue = (parsed as { token?: unknown }).token;
+          if (typeof tokenValue === 'string') savedToken = tokenValue;
+        }
+      } catch {
+        // Legacy plain-token entries are matched as-is.
+      }
+      if (savedToken === statusToken) return key.slice('warkop-order-'.length);
+    }
+  } catch {
+    return null;
+  }
+  return null;
 }
 
 const STEPS = ['SUBMITTED', 'ACCEPTED', 'PREPARING', 'READY', 'SERVED'];
@@ -31,6 +56,7 @@ const STEP_LABELS: Record<string, string> = {
 export default function OrderStatusPage() {
   const { token } = useParams<{ token: string }>();
   const [data, setData] = useState<PublicOrder | null>(null);
+  const [menuToken, setMenuToken] = useState<string | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [attempt, setAttempt] = useState(0);
 
@@ -40,6 +66,8 @@ export default function OrderStatusPage() {
       api<PublicOrder>(`/public/orders/${encodeURIComponent(token)}`)
         .then((value) => {
           if (active) {
+            setTenantTimezone(value.businessTimezone);
+            setMenuToken(findMenuTokenForOrder(token));
             setData(value);
             setError(null);
           }
@@ -111,7 +139,13 @@ export default function OrderStatusPage() {
         {order.notes && <p className="mt-3 text-sm text-muted">Catatan: {order.notes}</p>}
       </div>
       <p className="mt-4 text-center text-xs text-muted">
-        Status diperbarui otomatis. <Link href={`/t/${token}`} className="text-brand-600">Kembali ke menu</Link>
+        Status diperbarui otomatis.
+        {menuToken && (
+          <>
+            {' '}
+            <Link href={`/t/${menuToken}`} className="text-brand-600">Kembali ke menu</Link>
+          </>
+        )}
       </p>
     </main>
   );

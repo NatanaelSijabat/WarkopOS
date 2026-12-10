@@ -483,7 +483,7 @@ describe('H-3 / M-5 / M-6 — concurrency controls', () => {
     try {
       const results = await Promise.all([
         patchJson(`/api/staff/orders/${id}/status`, { status: 'PREPARING' }, owner),
-        patchJson(`/api/staff/orders/${id}/status`, { status: 'CANCELLED' }, owner),
+        patchJson(`/api/staff/orders/${id}/status`, { status: 'CANCELLED', reason: 'race test' }, owner),
       ]);
       expect(results.map((r) => r.status).sort()).toEqual([200, 409]);
       const final = await db.order.findUnique({ where: { id } });

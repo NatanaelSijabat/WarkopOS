@@ -5,7 +5,7 @@ import { db } from '../db';
 import { randomToken, sha256, verifyPassword, hashPassword } from '../lib/crypto';
 import { trustedClientIp, rateLimit } from '../lib/access';
 import { AppError, unauthorized } from '../lib/errors';
-import { authMiddleware, jsonBody, type AppEnv } from '../http';
+import { authMiddleware, jsonBody, sortMembershipsDeterministically, type AppEnv } from '../http';
 import { loginSchema, passwordChangeSchema } from '../schemas';
 
 const CSRF_COOKIE = CSRF_COOKIE_NAME;
@@ -71,8 +71,8 @@ authRoutes.post(
 
     // Always run a scrypt verification to avoid timing-based account enumeration.
     const validPassword = await verifyPassword(body.password, user?.passwordHash ?? DUMMY_HASH);
-    const memberships = (user?.memberships ?? []).filter(
-      (m) => m.status === 'ACTIVE' && m.tenant.status === 'ACTIVE',
+    const memberships = sortMembershipsDeterministically(
+      (user?.memberships ?? []).filter((m) => m.status === 'ACTIVE' && m.tenant.status === 'ACTIVE'),
     );
     if (!user || user.status !== 'ACTIVE' || !validPassword || memberships.length === 0) {
       recordFailure(key);
@@ -133,9 +133,9 @@ authRoutes.get('/me', async (c) => {
     role: c.get('role'),
     tenantId: c.get('tenantId'),
     tenant: tenant && { id: tenant.id, name: tenant.name, timezone: tenant.timezone },
-    memberships: user.memberships
-      .filter((m) => m.status === 'ACTIVE')
-      .map((m) => ({ tenantId: m.tenantId, tenantName: m.tenant.name, role: m.role })),
+    memberships: sortMembershipsDeterministically(user.memberships.filter((m) => m.status === 'ACTIVE')).map(
+      (m) => ({ tenantId: m.tenantId, tenantName: m.tenant.name, role: m.role }),
+    ),
   });
 });
 

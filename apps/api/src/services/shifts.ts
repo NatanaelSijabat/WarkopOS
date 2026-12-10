@@ -113,8 +113,8 @@ export async function closeShift(
       totalCollected: cashTotal + qrisTotal,
       unsettledSessions: unsettled,
     };
-    const closed = await tx.shift.update({
-      where: { id: shift.id },
+    const updated = await tx.shift.updateMany({
+      where: { id: shift.id, tenantId: input.tenantId, status: 'OPEN' },
       data: {
         status: 'CLOSED',
         closedAt: new Date(),
@@ -125,6 +125,8 @@ export async function closeShift(
         summary: JSON.stringify(summary),
       },
     });
+    if (updated.count !== 1) throw conflict('Shift was closed concurrently');
+    const closed = await tx.shift.findUniqueOrThrow({ where: { id: shift.id } });
     await audit(tx, {
       tenantId: input.tenantId,
       actorUserId: input.actorUserId,

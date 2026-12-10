@@ -225,6 +225,9 @@ export async function createOrder(input: CreateOrderInput) {
         include: orderInclude(),
       });
       if (raced) {
+        if (raced.idempotencyPayloadHash && raced.idempotencyPayloadHash !== hash) {
+          throw conflict('Idempotency key was reused with a different order payload');
+        }
         return {
           order: raced,
           created: false,
@@ -264,6 +267,9 @@ export async function changeOrderStatus(
     }
 
     if (input.to === 'CANCELLED') {
+      if (!input.reason?.trim()) {
+        throw badRequest('Cancellation reason is required');
+      }
       const recordedPayments = await tx.payment.count({
         where: {
           tenantId: input.tenantId,

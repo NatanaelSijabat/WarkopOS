@@ -1,4 +1,5 @@
 import type { Context, MiddlewareHandler } from 'hono';
+import { sha256 } from './crypto';
 import { AppError } from './errors';
 
 /**
@@ -27,15 +28,24 @@ export interface RateLimitOptions {
   keyPrefix: string;
   limit: number;
   windowMs: number;
+  /** Optional caller dimension (e.g. public capability token). Hashed before use as a bucket key. */
+  keyDimension?: (c: Context) => string | undefined;
 }
 
 const buckets = new Map<string, { count: number; resetAt: number }>();
 
-/** Fixed-window rate limiter keyed by trusted IP plus a caller-supplied dimension. */
+/**
+ * Fixed-window rate limiter. Without a dimension it is keyed by trusted IP.
+ * With a dimension (public capability token) the bucket is scoped by both the
+ * hashed dimension and the trusted IP; with TRUST_PROXY=0 the IP part is the
+ * constant "direct", so distinct tabs/tokens no longer share one global bucket.
+ */
 export function rateLimit(options: RateLimitOptions): MiddlewareHandler {
   return async (c, next) => {
     const now = Date.now();
-    const key = `${options.keyPrefix}:${trustedClientIp(c)}`;
+    const dimension = options.keyDimension?.(c);
+    const clientIp = trustedClientIp(c);
+    const key = `${options.keyPrefix}:${dimension ? sha256(`${dimension}:${clientIp}`) : clientIp}`;
     const bucket = buckets.get(key);
     if (!bucket || bucket.resetAt <= now) {
       buckets.set(key, { count: 1, resetAt: now + options.windowMs });

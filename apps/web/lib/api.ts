@@ -72,7 +72,8 @@ export const post = <T>(path: string, body: unknown = {}) =>
 export const patch = <T>(path: string, body: unknown) =>
   api<T>(path, { method: 'PATCH', body: JSON.stringify(body) });
 
-export function rupiah(value: number): string {
+export function rupiah(value: number | null | undefined): string {
+  if (value === null || value === undefined) return '—';
   return `Rp ${Math.round(value).toLocaleString('id-ID')}`;
 }
 
@@ -126,9 +127,9 @@ export interface OrderItem {
   id: string;
   name: string;
   quantity: number;
-  unitPrice: number;
+  unitPrice: number | null;
   notes: string | null;
-  lineTotal: number;
+  lineTotal: number | null;
   station: string;
 }
 
@@ -138,8 +139,9 @@ export interface Order {
   status: string;
   source: string;
   notes: string | null;
-  subtotal: number;
-  total: number;
+  subtotal: number | null;
+  total: number | null;
+  financialsRedacted?: boolean;
   createdAt: string;
   updatedAt: string;
   table: string;

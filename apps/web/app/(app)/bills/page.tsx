@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   api,
   dateTime,
@@ -40,8 +40,9 @@ export default function BillsPage() {
   const [error, setError] = useState<unknown>(null);
   const [loaded, setLoaded] = useState(false);
   const notice = useNotice();
+  const paymentIntentRef = useRef<{ key: string; fingerprint: string } | null>(null);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (preserveSessionId?: string) => {
     try {
       const [billData, shiftData, qrisData] = await Promise.all([
         api<{ bills: BillSummary[] }>('/cashier/bills'),
@@ -53,10 +54,15 @@ export default function BillsPage() {
       setQris(qrisData);
       setError(null);
       const requested = new URLSearchParams(window.location.search).get('session');
-      const target = requested ?? billData.bills.find((item) => item.balance > 0)?.sessionId ?? billData.bills[0]?.sessionId;
+      const target =
+        preserveSessionId ??
+        requested ??
+        billData.bills.find((item) => item.balance > 0)?.sessionId ??
+        billData.bills[0]?.sessionId;
       if (target) {
         const detail = await api<{ bill: Bill }>(`/cashier/bills/${target}`);
         setBill(detail.bill);
+        setTendered(String(detail.bill.balance));
       } else {
         setBill(null);
       }
@@ -85,16 +91,22 @@ export default function BillsPage() {
     if (!bill) return;
     setBusy(true);
     try {
+      const amountTendered = method === 'CASH' ? Number(tendered) : null;
+      const fingerprint = JSON.stringify({ sessionId: bill.sessionId, method, amountTendered });
+      if (!paymentIntentRef.current || paymentIntentRef.current.fingerprint !== fingerprint) {
+        paymentIntentRef.current = { key: newIdempotencyKey('pay'), fingerprint };
+      }
       const body: Record<string, unknown> = {
         sessionId: bill.sessionId,
         method,
-        idempotencyKey: newIdempotencyKey('pay'),
+        idempotencyKey: paymentIntentRef.current.key,
       };
-      if (method === 'CASH') body.amountTendered = Number(tendered);
+      if (method === 'CASH') body.amountTendered = amountTendered;
       const response = await post<{ bill: Bill }>('/cashier/payments', body);
+      paymentIntentRef.current = null;
       setBill(response.bill);
       notice.ok(method === 'CASH' ? 'Pembayaran tunai tercatat' : 'QRIS menunggu verifikasi kasir');
-      await load();
+      await load(bill.sessionId);
     } catch (cause) {
       notice.fail(cause);
     } finally {
@@ -106,8 +118,7 @@ export default function BillsPage() {
     try {
       await post(`/cashier/payments/${paymentId}/verify`, {});
       notice.ok('Pembayaran QRIS diverifikasi');
-      await load();
-      if (bill) await selectBill(bill.sessionId);
+      await load(bill?.sessionId);
     } catch (cause) {
       notice.fail(cause);
     }
@@ -119,8 +130,7 @@ export default function BillsPage() {
     try {
       await post(`/cashier/payments/${paymentId}/reject`, { reason });
       notice.ok('Pembayaran ditolak');
-      await load();
-      if (bill) await selectBill(bill.sessionId);
+      await load(bill?.sessionId);
     } catch (cause) {
       notice.fail(cause);
     }

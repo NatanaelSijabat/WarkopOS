@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ApiError,
   api,
@@ -28,6 +28,37 @@ interface CartLine {
   notes: string;
 }
 
+const SAVED_ORDER_PREFIX = 'warkop-order-';
+const SAVED_ORDER_TTL_MS = 24 * 60 * 60 * 1000;
+const MAX_LINE_QUANTITY = 50;
+
+function readSavedOrderToken(tableToken: string): string | null {
+  const key = `${SAVED_ORDER_PREFIX}${tableToken}`;
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return null;
+    const parsed: unknown = JSON.parse(raw);
+    if (typeof parsed !== 'object' || parsed === null) throw new Error('legacy saved order token');
+    const { token: statusToken, savedAt } = parsed as { token?: unknown; savedAt?: unknown };
+    if (
+      typeof statusToken !== 'string' ||
+      typeof savedAt !== 'number' ||
+      Date.now() - savedAt > SAVED_ORDER_TTL_MS
+    ) {
+      localStorage.removeItem(key);
+      return null;
+    }
+    return statusToken;
+  } catch {
+    try {
+      localStorage.removeItem(key);
+    } catch {
+      // Ignore unavailable storage; the menu remains usable without the shortcut.
+    }
+    return null;
+  }
+}
+
 export default function CustomerOrderPage() {
   const { token } = useParams<{ token: string }>();
   const [menu, setMenu] = useState<MenuResponse | null>(null);
@@ -43,9 +74,10 @@ export default function CustomerOrderPage() {
   const [waiterMessage, setWaiterMessage] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
   const [savedStatusToken, setSavedStatusToken] = useState<string | null>(null);
+  const orderIntentRef = useRef<{ key: string; fingerprint: string } | null>(null);
 
   useEffect(() => {
-    setSavedStatusToken(localStorage.getItem(`warkop-order-${token}`));
+    setSavedStatusToken(readSavedOrderToken(token));
   }, [token]);
 
   useEffect(() => {
@@ -66,7 +98,7 @@ export default function CustomerOrderPage() {
       if (existing) {
         return current.map((item) =>
           item.menuItemId === line.menuItemId
-            ? { ...item, quantity: item.quantity + 1 }
+            ? { ...item, quantity: Math.min(MAX_LINE_QUANTITY, item.quantity + 1) }
             : item,
         );
       }
@@ -77,7 +109,11 @@ export default function CustomerOrderPage() {
   function changeQuantity(id: string, delta: number) {
     setCart((current) =>
       current
-        .map((item) => (item.menuItemId === id ? { ...item, quantity: item.quantity + delta } : item))
+        .map((item) =>
+          item.menuItemId === id
+            ? { ...item, quantity: Math.min(MAX_LINE_QUANTITY, item.quantity + delta) }
+            : item,
+        )
         .filter((item) => item.quantity > 0),
     );
   }
@@ -86,7 +122,21 @@ export default function CustomerOrderPage() {
     if (!cart.length) return;
     setBusy(true);
     setError(null);
-    const idempotencyKey = newIdempotencyKey('order');
+    const items = cart.map((line) => ({
+      menuItemId: line.menuItemId,
+      quantity: line.quantity,
+      notes: line.notes || undefined,
+    }));
+    const fingerprint = JSON.stringify({
+      notes: notes || null,
+      items: items
+        .map((line) => ({ ...line, notes: line.notes ?? null }))
+        .sort((a, b) => a.menuItemId.localeCompare(b.menuItemId)),
+    });
+    if (!orderIntentRef.current || orderIntentRef.current.fingerprint !== fingerprint) {
+      orderIntentRef.current = { key: newIdempotencyKey('order'), fingerprint };
+    }
+    const idempotencyKey = orderIntentRef.current.key;
     try {
       const response = await post<{
         order: { orderNumber: string; total: number };
@@ -95,19 +145,19 @@ export default function CustomerOrderPage() {
         source: 'CUSTOMER_QR',
         notes,
         idempotencyKey,
-        items: cart.map((line) => ({
-          menuItemId: line.menuItemId,
-          quantity: line.quantity,
-          notes: line.notes || undefined,
-        })),
+        items,
       });
+      orderIntentRef.current = null;
       setResult({
         orderNumber: response.order.orderNumber,
         total: response.order.total,
         statusToken: response.statusToken,
       });
       if (response.statusToken) {
-        localStorage.setItem(`warkop-order-${token}`, response.statusToken);
+        localStorage.setItem(
+          `${SAVED_ORDER_PREFIX}${token}`,
+          JSON.stringify({ token: response.statusToken, savedAt: Date.now() }),
+        );
         setSavedStatusToken(response.statusToken);
       }
       setCart([]);
@@ -157,7 +207,7 @@ export default function CustomerOrderPage() {
               <button
                 className="btn-ghost !py-1.5 !text-xs"
                 onClick={() => {
-                  localStorage.removeItem(`warkop-order-${token}`);
+                  localStorage.removeItem(`${SAVED_ORDER_PREFIX}${token}`);
                   setSavedStatusToken(null);
                 }}
               >
@@ -309,7 +359,7 @@ function CartPanel({
               <div className="mt-2 flex items-center gap-2">
                 <button className="btn-secondary !px-2.5 !py-1" onClick={() => changeQuantity(line.menuItemId, -1)}>−</button>
                 <span className="w-6 text-center text-sm font-semibold">{line.quantity}</span>
-                <button className="btn-secondary !px-2.5 !py-1" onClick={() => changeQuantity(line.menuItemId, 1)}>+</button>
+                <button className="btn-secondary !px-2.5 !py-1" disabled={line.quantity >= MAX_LINE_QUANTITY} onClick={() => changeQuantity(line.menuItemId, 1)}>+</button>
               </div>
               <input
                 className="input mt-2 !py-1.5 !text-xs"
