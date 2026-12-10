@@ -179,3 +179,15 @@ describe('MEDIUM: deterministic primary membership', () => {
     expect(sorted.map((membership) => membership.tenantId)).toEqual(['tenant-a', 'tenant-b', 'tenant-c']);
   });
 });
+
+describe('LOW: not-found status codes', () => {
+  it('returns 404 for unknown orders and waiter calls', async () => {
+    const owner = await login('a-owner@test.local');
+    const order = await app.request('/api/staff/orders/does-not-exist', { headers: authHeaders(owner) });
+    expect(order.status).toBe(404);
+
+    const waiter = await login('a-waiter@test.local');
+    const call = await postJson('/api/staff/waiter-calls/does-not-exist/ack', {}, waiter);
+    expect(call.status).toBe(404);
+  });
+});

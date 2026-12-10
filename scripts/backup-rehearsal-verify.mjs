@@ -17,6 +17,10 @@ try {
   const orders = await db.order.findMany({ select: { id: true, tenantId: true, total: true, status: true } });
   const payments = await db.payment.findMany({ select: { id: true, tenantId: true, amount: true, status: true } });
   const audits = await db.auditLog.findMany({ select: { id: true, tenantId: true, action: true } });
+  if (tables.length !== 2) throw new Error(`Expected 2 tables, found ${tables.length}`);
+  if (orders.length !== 1) throw new Error(`Expected 1 order, found ${orders.length}`);
+  if (payments.length !== 1) throw new Error(`Expected 1 payment, found ${payments.length}`);
+  if (audits.length !== 1) throw new Error(`Expected 1 audit record, found ${audits.length}`);
   for (const rows of [tables, orders, payments, audits]) {
     if (rows.some((row) => !tenantIds.has(row.tenantId))) throw new Error('Cross-tenant row found');
   }
@@ -26,7 +30,7 @@ try {
     throw new Error(`Financial mismatch: billed=${billed}, collected=${collected}`);
   }
   if (orders.some((order) => order.status === 'CANCELLED')) throw new Error('Unexpected cancelled order');
-  if (audits.length === 0) throw new Error('Audit records missing');
+  if (audits.length !== 1) throw new Error('Audit records missing or duplicated');
   console.log(
     JSON.stringify({
       ok: true,

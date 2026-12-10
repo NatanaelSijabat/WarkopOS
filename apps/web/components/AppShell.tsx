@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
-import { api, getSelectedTenantId, setSelectedTenantId, setTenantTimezone, type Me } from '@/lib/api';
+import { ApiError, api, getSelectedTenantId, setSelectedTenantId, setTenantTimezone, type Me } from '@/lib/api';
 import { Loading } from '@/components/ui';
 
 interface NavItem {
@@ -40,14 +40,18 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         if (cancelled) return;
         setTenantTimezone(value.tenant.timezone);
         setMe(value);
-      } catch {
+      } catch (cause) {
         if (cancelled) return;
         if (allowTenantFallback && getSelectedTenantId()) {
           setSelectedTenantId(null);
           void loadMe(false);
           return;
         }
-        router.replace('/login');
+        if (cause instanceof ApiError && (cause.status === 401 || cause.status === 403)) {
+          router.replace('/login');
+        } else {
+          setError(cause instanceof Error ? cause.message : 'Terjadi masalah. Coba lagi.');
+        }
       }
     }
     void loadMe(true);

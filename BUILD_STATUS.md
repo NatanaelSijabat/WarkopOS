@@ -661,3 +661,20 @@ Added `docs/17-user-acceptance-testing.md`, `docs/18-operational-user-guide.md`,
 ## 21. Customer-facing QRIS decision (reverted)
 
 A locally generated QRIS QR was prototyped on the customer order-status page and verified to decode to the correct payload. Following operator feedback, it was removed: the venue prints and pastes the static QRIS QR on each table. Customer status now shows order status only; payment instructions remain in the cashier workflow and the operational guide ("scan the printed QR at the table, pay, then ask cashier to verify"). No QR generator files or public payment payload exposure remain.
+
+---
+
+## 22. Full audit remediation — HIGH, MEDIUM, LOW (2026-12-10)
+
+A full-project audit (backend, frontend, database/scripts) produced HIGH/MEDIUM/LOW findings. All three waves were implemented locally and committed separately; no deployment, push, production access, or purchase occurred.
+
+| Wave | Commit | Scope |
+|---|---|---|
+| HIGH | `39a5191` | Cashier-safe dashboard/orders/tables UI + role-gated nav; cross-client Prisma error detection (`lib/prisma-errors.ts`); root `.env` loader for database scripts + port 3300 standardization |
+| MEDIUM | `aa27b29` | Reject-PAID conflict, order P2002 payload-hash check, cancellation reason, serialized shift close, per-token public rate limits, deterministic primary tenant; status-page timezone/back-link, kitchen financial redaction UI, CreateOrder refetch fix, bills selection preservation, per-intent idempotency keys, saved-order expiry, waiter bill-link gating, cart clamp; browser-E2E exit code and strict `db-verify` index-definition checks |
+| Composite FK + tenant switcher | `4d8541d` | Composite `(tenantId, parentId) → (tenantId, id)` foreign keys in both schemas with migration `20261210000002_tenant_consistency_fks` in both histories (SQLite table recreation restores the three partial indexes); frontend tenant switcher using the existing `?tenant=` membership selection |
+| LOW | (this wave) | Audited password-change records, correct 404/400/403 status codes, settings timezone applied immediately, AppShell redirects only on 401/403, distinct paid-session metrics, honest clipboard feedback, code-based friendly errors and safe error-envelope parsing, backup-rehearsal count assertions, documentation drift cleanup |
+
+Verification recorded during the waves: HIGH — typecheck/test/build pass (53 pass). MEDIUM — typecheck/test/build pass (59 pass, new `medium-fixes.test.ts`). Composite FK — both schemas validate; fresh SQLite `migrate deploy` (3 migrations) + `db-verify` pass; typecheck/test/build pass (61 pass, new `composite-fk-tenant.test.ts` proving cross-tenant FK rejection and `?tenant=` switching).
+
+Limitations carried forward: the PostgreSQL concurrency suite was skipped in the SQLite `npm test` runs (17 skip) and the new PostgreSQL migration was not deployed to a live container in these waves; browser E2E and manual frontend click-through were not re-run; existing local SQLite databases created with `db push` need the one-time `--accept-data-loss` push documented in `LOCAL_DEVELOPMENT.md`; DB CHECK constraints remain a deferred hardening item. Pilot/production approval remains BLOCKED.

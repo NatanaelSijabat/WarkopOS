@@ -1,7 +1,7 @@
 import { Hono } from 'hono';
 import { ORDER_STATUSES } from '../config';
 import { db } from '../db';
-import { badRequest } from '../lib/errors';
+import { notFound } from '../lib/errors';
 import { jsonBody, query, requireRole, type AppEnv } from '../http';
 import { cancelSchema, createOrderSchema, statusChangeSchema } from '../schemas';
 import { getBill } from '../services/billing';
@@ -120,7 +120,7 @@ staffRoutes.get('/orders/:id', async (c) => {
     where: { id: c.req.param('id'), tenantId: c.get('tenantId') },
     include: orderInclude,
   });
-  if (!order) throw badRequest('Order not found');
+  if (!order) throw notFound('Order not found');
   return c.json({ order: serializeOrder(order, c.get('role')) });
 });
 
@@ -201,7 +201,7 @@ staffRoutes.post('/waiter-calls/:id/ack', async (c) => {
   const call = await db.waiterCall.findFirst({
     where: { id: c.req.param('id'), tenantId: c.get('tenantId'), status: 'OPEN' },
   });
-  if (!call) throw badRequest('Call not found');
+  if (!call) throw notFound('Call not found');
   await db.$transaction(async (tx) => {
     await tx.waiterCall.update({ where: { id: call.id }, data: { status: 'ACKNOWLEDGED' } });
     const table = await tx.diningTable.findUnique({ where: { id: call.tableId } });

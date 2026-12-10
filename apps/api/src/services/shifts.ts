@@ -2,7 +2,7 @@ import { isPrismaCode } from '../lib/prisma-errors';
 import { audit } from '../audit';
 import { db, type Tx } from '../db';
 import { computeBillTotals } from '../lib/billing-core';
-import { conflict, notFound } from '../lib/errors';
+import { badRequest, conflict, forbidden, notFound } from '../lib/errors';
 import type { Role } from '../config';
 import type { ActorContext } from './orders';
 
@@ -31,9 +31,9 @@ async function unsettledSessions(tx: Tx, tenantId: string) {
 }
 
 export async function openShift(input: ActorContext & { openingCash: number; role: Role }) {
-  if (!['OWNER', 'MANAGER', 'CASHIER'].includes(input.role)) throw conflict('Role cannot open a shift');
+  if (!['OWNER', 'MANAGER', 'CASHIER'].includes(input.role)) throw forbidden('Role cannot open a shift');
   if (!Number.isInteger(input.openingCash) || input.openingCash < 0) {
-    throw conflict('Opening cash must be a non-negative integer');
+    throw badRequest('Opening cash must be a non-negative integer');
   }
   return db.$transaction(async (tx) => {
     const open = await tx.shift.findFirst({ where: { tenantId: input.tenantId, status: 'OPEN' } });
@@ -77,7 +77,7 @@ export async function closeShift(
   },
 ) {
   if (!Number.isInteger(input.closingCash) || input.closingCash < 0) {
-    throw conflict('Closing cash must be a non-negative integer');
+    throw badRequest('Closing cash must be a non-negative integer');
   }
   return db.$transaction(async (tx) => {
     const shift = await tx.shift.findFirst({

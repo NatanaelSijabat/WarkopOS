@@ -15,7 +15,7 @@ import {
 import { EmptyState, ErrorBox, Loading } from '@/components/ui';
 
 interface MenuResponse {
-  table: { id: string; tableNumber: string; displayName: string };
+  table: { tableNumber: string; displayName: string };
   business: { name: string; timezone: string };
   categories: Category[];
 }

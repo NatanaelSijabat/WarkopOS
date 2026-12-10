@@ -297,6 +297,12 @@ describe('M-8 / L-5 — idempotency payload binding and session hygiene', () => 
       owner,
     );
     expect(changed.status).toBe(200);
+    const ownerUser = await db.user.findUnique({ where: { email: 'a-owner@test.local' } });
+    expect(
+      await db.auditLog.count({
+        where: { tenantId: s.tenantA, action: 'PASSWORD_CHANGED', entityId: ownerUser!.id },
+      }),
+    ).toBe(1);
     expect((await app.request('/api/auth/me', { headers: authHeaders(owner) })).status).toBe(401);
     expect((await login('a-owner@test.local', 'new-password-123')).cookie).toContain('warkop_session=');
   });

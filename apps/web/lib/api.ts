@@ -17,6 +17,12 @@ export function friendlyMessage(error: unknown): string {
   for (const [pattern, message] of ERROR_TRANSLATIONS) {
     if (pattern.test(error.message)) return message;
   }
+  if (error.code === 'VALIDATION_ERROR' || error.code === 'BAD_REQUEST') {
+    return 'Data tidak valid. Periksa kembali isian Anda.';
+  }
+  if (error.code === 'FORBIDDEN') return 'Anda tidak memiliki akses untuk aksi ini.';
+  if (error.code === 'NOT_FOUND') return 'Data tidak ditemukan.';
+  if (error.code === 'CONFLICT') return 'Data berubah atau bentrok. Muat ulang lalu coba lagi.';
   return error.message;
 }
 
@@ -83,7 +89,9 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
     throw new ApiError(response.status, 'INVALID_RESPONSE', 'Server returned an unreadable response');
   }
   if (!response.ok) {
-    const envelope = payload as { error?: { code?: string; message?: string; details?: unknown } };
+    const envelope = (payload && typeof payload === 'object' ? payload : {}) as {
+      error?: { code?: string; message?: string; details?: unknown };
+    };
     throw new ApiError(
       response.status,
       envelope.error?.code ?? 'UNKNOWN',

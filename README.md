@@ -34,4 +34,4 @@ WarkopOS is a proposed multi-tenant SaaS platform for Indonesian warkops and sma
 
 ## First milestone
 
-Do not start full implementation yet. First obtain permission to interview the owner and relevant staff. Validate the workflow, payment reconciliation, table/session handling, shift rules, internet reliability, and reporting needs. Only then baseline the MVP PRD.
+The MVP is implemented and tested locally (see `BUILD_STATUS.md`). A real pilot remains blocked until permission is obtained to interview and work with the owner and relevant staff, and the workflow, payment reconciliation, table/session handling, shift rules, internet reliability, and reporting needs are validated with them.

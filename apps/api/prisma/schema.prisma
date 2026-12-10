@@ -20,8 +20,7 @@ model Tenant {
   timezone               String          @default("Asia/Jakarta")
   businessDayCutoffHour  Int             @default(0)
   status                 String          @default("ACTIVE")
-  // JSON-encoded settings: singleOpenSessionPerTable, allowOrderBeforeAcceptance,
-  // allowSplitPayment, requireOrderServedBeforeSessionClose, qrisMerchantName,
+  // JSON-encoded settings: requireOrderServedBeforeSessionClose, qrisMerchantName,
   // qrisStaticPayload, qrisInstructions.
   settings               String          @default("{}")
   createdAt              DateTime        @default(now())

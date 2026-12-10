@@ -8,7 +8,7 @@ import { EmptyState, ErrorBox, Loading, Money, PageHeader, StatusBadge } from '@
 
 interface Overview {
   today: string;
-  sales: { collected: number; cash: number; qris: number; transactionCount: number; outstanding: number };
+  sales: { collected: number; cash: number; qris: number; transactionCount: number; paidSessionCount: number; outstanding: number };
   counts: { tables: number; openSessions: number; activeOrders: number; members: number; items: number };
   openShift: { id: string; openedAt: string } | null;
 }
@@ -77,7 +77,7 @@ export default function DashboardPage() {
       {overview && (
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
           <Stat label="Penjualan hari ini" value={rupiah(overview.sales.collected)} accent />
-          <Stat label="Transaksi" value={String(overview.sales.transactionCount)} />
+          <Stat label="Transaksi" value={String(overview.sales.paidSessionCount)} />
           <Stat label="Meja aktif" value={`${overview.counts.openSessions} / ${overview.counts.tables}`} />
           <Stat label="Pesanan berjalan" value={String(overview.counts.activeOrders)} />
         </div>

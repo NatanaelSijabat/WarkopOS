@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { api, patch } from '@/lib/api';
+import { api, patch, setTenantTimezone } from '@/lib/api';
 import { ErrorBox, Loading, Notice, PageHeader, useNotice } from '@/components/ui';
 
 interface Settings {
@@ -27,6 +27,7 @@ export default function SettingsPage() {
     try {
       const updated = await patch<Settings>('/owner/settings', patchBody);
       setSettings(updated);
+      if (updated.timezone) setTenantTimezone(updated.timezone);
       notice.ok('Pengaturan disimpan');
     } catch (cause) {
       notice.fail(cause);

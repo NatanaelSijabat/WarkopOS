@@ -84,9 +84,13 @@ export default function AdminTablesPage() {
             </code>
             <button
               className="btn-secondary !py-1.5 !text-xs"
-              onClick={() => {
-                void navigator.clipboard?.writeText(`${window.location.origin}/t/${newToken.token}`);
-                notice.ok('Tautan disalin');
+              onClick={async () => {
+                try {
+                  await navigator.clipboard.writeText(`${window.location.origin}/t/${newToken.token}`);
+                  notice.ok('Tautan disalin');
+                } catch {
+                  notice.fail(new Error('Gagal menyalin tautan. Salin manual dari kotak di atas.'));
+                }
               }}
             >
               Salin

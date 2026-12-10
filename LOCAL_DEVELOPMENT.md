@@ -28,7 +28,7 @@ Node database scripts load the root `.env` automatically (`scripts/load-env.mjs`
 
 ```powershell
 npm run typecheck     # TypeScript strict, API + web
-npm test              # creates test.db, applies + verifies integrity constraints, runs 36 integration tests
+npm test              # creates test.db, applies + verifies integrity constraints, runs the integration suite
 npm run build         # production Next.js build
 npm run db:verify     # checks that all three integrity indexes exist
 ```

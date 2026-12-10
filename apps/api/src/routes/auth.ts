@@ -5,6 +5,7 @@ import { db } from '../db';
 import { randomToken, sha256, verifyPassword, hashPassword } from '../lib/crypto';
 import { trustedClientIp, rateLimit } from '../lib/access';
 import { AppError, unauthorized } from '../lib/errors';
+import { audit } from '../audit';
 import { authMiddleware, jsonBody, sortMembershipsDeterministically, type AppEnv } from '../http';
 import { loginSchema, passwordChangeSchema } from '../schemas';
 
@@ -159,6 +160,15 @@ authRoutes.post('/change-password', async (c) => {
       data: { passwordHash: await hashPassword(body.newPassword) },
     });
     await tx.authSession.deleteMany({ where: { userId: user.id } });
+    await audit(tx, {
+      tenantId: c.get('tenantId'),
+      actorUserId: user.id,
+      actorLabel: c.get('actorLabel'),
+      action: 'PASSWORD_CHANGED',
+      entityType: 'USER',
+      entityId: user.id,
+      requestId: c.get('requestId'),
+    });
   });
   deleteCookie(c, COOKIE_NAME, { path: '/' });
   deleteCookie(c, CSRF_COOKIE, { path: '/' });
