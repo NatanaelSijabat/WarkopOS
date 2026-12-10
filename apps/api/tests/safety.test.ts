@@ -1,6 +1,9 @@
-import { spawnSync } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { assertDatabaseTargetAllowed } from '../../../scripts/db-safety.mjs';
+import { loadLocalEnv } from '../../../scripts/load-env.mjs';
 import { verifyConstraints, REQUIRED_INDEXES } from '../../../scripts/db-verify.mjs';
 import { db } from './helpers';
 
@@ -80,16 +83,34 @@ describe('Database target safety guard', () => {
   });
 });
 
-describe('Database guard bootstrap', () => {
-  it('rejects a missing shell DATABASE_URL even when .env contains one', () => {
-    const env = { ...process.env };
-    delete env.DATABASE_URL;
-    env.NODE_ENV = 'test';
-    delete env.ALLOW_NONLOCAL_DB;
-    const result = spawnSync('node', ['scripts/db-verify.mjs'], { encoding: 'utf8', env });
-    expect(result.status).not.toBe(0);
-    expect(result.stderr).toContain('DATABASE_URL is required');
-    expect(result.stderr).not.toContain('local-dev-only-secret');
+describe('Local .env bootstrap for database scripts', () => {
+  it('loads DATABASE_URL from the working-directory .env when the shell value is absent', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'warkop-env-'));
+    const previousCwd = process.cwd();
+    writeFileSync(join(dir, '.env'), 'DATABASE_URL="file:./from-dotenv.db"\n');
+    delete process.env.DATABASE_URL;
+    try {
+      process.chdir(dir);
+      loadLocalEnv();
+      expect(process.env.DATABASE_URL ?? '').toBe('file:./from-dotenv.db');
+    } finally {
+      process.chdir(previousCwd);
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('does not override an explicitly provided DATABASE_URL', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'warkop-env-'));
+    const previousCwd = process.cwd();
+    writeFileSync(join(dir, '.env'), 'DATABASE_URL="file:./from-dotenv.db"\n');
+    try {
+      process.chdir(dir);
+      loadLocalEnv();
+      expect(process.env.DATABASE_URL).toBe('file:./test.db');
+    } finally {
+      process.chdir(previousCwd);
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 

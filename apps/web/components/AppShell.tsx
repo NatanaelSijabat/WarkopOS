@@ -15,8 +15,8 @@ interface NavItem {
 
 const NAV: NavItem[] = [
   { href: '/dashboard', label: 'Ringkasan', icon: '◫' },
-  { href: '/orders', label: 'Pesanan', icon: '≡' },
-  { href: '/tables', label: 'Meja & Sesi', icon: '▦', roles: ['OWNER', 'MANAGER', 'WAITER', 'CASHIER'] },
+  { href: '/orders', label: 'Pesanan', icon: '≡', roles: ['OWNER', 'MANAGER', 'WAITER', 'KITCHEN'] },
+  { href: '/tables', label: 'Meja & Sesi', icon: '▦', roles: ['OWNER', 'MANAGER', 'WAITER'] },
   { href: '/bills', label: 'Kasir & Bill', icon: 'RP', roles: ['OWNER', 'MANAGER', 'CASHIER'] },
   { href: '/menu', label: 'Menu', icon: '☰', roles: ['OWNER', 'MANAGER'] },
   { href: '/admin/tables', label: 'QR Meja', icon: '▣', roles: ['OWNER', 'MANAGER'] },

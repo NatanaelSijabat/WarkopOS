@@ -30,11 +30,13 @@ export default function TablesPage() {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const [tableData, callData, meData] = await Promise.all([
+      const [tableData, meData] = await Promise.all([
         api<{ tables: StaffTable[] }>('/staff/tables'),
-        api<{ calls: WaiterCall[] }>('/staff/waiter-calls'),
         api<Me>('/auth/me'),
       ]);
+      const callData = ['OWNER', 'MANAGER', 'WAITER'].includes(meData.role)
+        ? await api<{ calls: WaiterCall[] }>('/staff/waiter-calls')
+        : { calls: [] as WaiterCall[] };
       setTables(tableData.tables);
       setCalls(callData.calls);
       setMe(meData);

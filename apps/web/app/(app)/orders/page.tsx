@@ -43,10 +43,10 @@ export default function OrdersPage() {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const [meData, orderData] = await Promise.all([
-        api<Me>('/auth/me'),
-        api<{ orders: Order[] }>('/staff/orders?limit=200'),
-      ]);
+      const meData = await api<Me>('/auth/me');
+      const orderData = ['OWNER', 'MANAGER', 'WAITER', 'KITCHEN'].includes(meData.role)
+        ? await api<{ orders: Order[] }>('/staff/orders?limit=200')
+        : { orders: [] as Order[] };
       setMe(meData);
       setOrders(orderData.orders);
       setError(null);

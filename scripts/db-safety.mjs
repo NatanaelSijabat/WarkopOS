@@ -3,6 +3,11 @@
  * constructed or any SQL is executed. Production migrations are not supported
  * in this stage, even with an explicit non-local confirmation.
  */
+import { loadLocalEnv } from './load-env.mjs';
+
+// Prisma loads .env itself, but this guard runs first. Load it explicitly here;
+// already-set process.env values (including npm test overrides) still win.
+loadLocalEnv();
 const SQLITE_URL = /^file:(?:\.{1,2}\/|\/|[A-Za-z]:[\\/])[^\s]+$/;
 const NONLOCAL_URL = /^[A-Za-z][A-Za-z0-9+.-]*:\/\/[^\s]+$/;
 

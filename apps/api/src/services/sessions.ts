@@ -1,4 +1,4 @@
-import { Prisma } from '@prisma/client';
+import { isPrismaCode } from '../lib/prisma-errors';
 import { db, type Tx } from '../db';
 import { conflict, notFound } from '../lib/errors';
 import { sha256 } from '../lib/crypto';
@@ -59,7 +59,7 @@ export async function resolveOpenSession(
     await tx.diningTable.update({ where: { id: tableId }, data: { status: 'OCCUPIED' } });
     return created.id;
   } catch (error) {
-    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+    if (isPrismaCode(error, 'P2002')) {
       const winner = await tx.tableSession.findFirst({
         where: { tenantId, tableId, status: 'OPEN' },
         orderBy: { openedAt: 'desc' },

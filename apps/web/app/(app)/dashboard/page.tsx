@@ -35,7 +35,9 @@ export default function DashboardPage() {
       .then((value) => {
         setMe(value);
         return Promise.all([
-          api<{ orders: Order[] }>('/staff/orders?limit=6'),
+          value.role === 'OWNER' || value.role === 'MANAGER' || value.role === 'WAITER' || value.role === 'KITCHEN'
+            ? api<{ orders: Order[] }>('/staff/orders?limit=6')
+            : Promise.resolve({ orders: [] as Order[] }),
           value.role === 'OWNER' || value.role === 'MANAGER'
             ? api<Overview>('/owner/overview')
             : Promise.resolve(null),

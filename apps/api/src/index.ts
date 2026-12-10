@@ -1,4 +1,4 @@
-import { Prisma } from '@prisma/client';
+import { isPrismaCode } from './lib/prisma-errors';
 import { Hono } from 'hono';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
 import { ZodError } from 'zod';
@@ -87,16 +87,14 @@ app.onError((error, c) => {
       400,
     );
   }
-  if (error instanceof Prisma.PrismaClientKnownRequestError) {
-    if (error.code === 'P2002') {
-      return c.json(
-        { error: { code: 'CONFLICT', message: 'A record with this value already exists', requestId } },
-        409,
-      );
-    }
-    if (error.code === 'P2025') {
-      return c.json({ error: { code: 'NOT_FOUND', message: 'Resource not found', requestId } }, 404);
-    }
+  if (isPrismaCode(error, 'P2002')) {
+    return c.json(
+      { error: { code: 'CONFLICT', message: 'A record with this value already exists', requestId } },
+      409,
+    );
+  }
+  if (isPrismaCode(error, 'P2025')) {
+    return c.json({ error: { code: 'NOT_FOUND', message: 'Resource not found', requestId } }, 404);
   }
   console.error(`[${requestId}]`, error);
   return c.json(

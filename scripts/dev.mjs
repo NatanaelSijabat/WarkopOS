@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process';
 
 const processes = [
   { name: 'api', command: 'bun', args: ['--watch', 'src/index.ts'], cwd: 'apps/api' },
-  { name: 'web', command: 'npx', args: ['next', 'dev', '-p', '3000'], cwd: 'apps/web' },
+  { name: 'web', command: 'npx', args: ['next', 'dev', '-p', '3300'], cwd: 'apps/web' },
 ];
 
 const children = processes.map(({ name, command, args, cwd }) => {

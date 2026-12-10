@@ -12,10 +12,12 @@ This is a local, zero-budget build of the MVP described in `docs/04-prd-mvp.md`.
 ```powershell
 npm install
 npm run db:setup      # generate Prisma client, create local SQLite DB, seed demo data
-npm run dev           # API on :8787, web on :3000
+npm run dev           # API on :8787, web on :3300
 ```
 
-Open http://localhost:3000.
+Open http://localhost:3300.
+
+Node database scripts load the root `.env` automatically (`scripts/load-env.mjs`) before the safety guard runs; explicitly exported environment variables take precedence.
 
 - Customer flow: `/t/demo-table-token-01`
 - Staff logins: `owner@warkop.demo`, `cashier@warkop.demo`, `waiter@warkop.demo`, `kitchen@warkop.demo`

@@ -31,7 +31,7 @@ export const csrfMiddleware: MiddlewareHandler<AppEnv> = async (c, next) => {
     if (origin) {
       const host = c.req.header('host') ?? '';
       const devOrigins =
-        process.env.NODE_ENV === 'production' ? [] : ['localhost:3000', '127.0.0.1:3000'];
+        process.env.NODE_ENV === 'production' ? [] : ['localhost:3300', '127.0.0.1:3300'];
       let allowed = false;
       try {
         const originHost = new URL(origin).host;

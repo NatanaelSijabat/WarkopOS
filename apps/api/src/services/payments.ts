@@ -1,4 +1,4 @@
-import { Prisma } from '@prisma/client';
+import { isPrismaCode } from '../lib/prisma-errors';
 import { canVerifyPayment, parseSettings, type Role } from '../config';
 import { audit } from '../audit';
 import { db, type Tx } from '../db';
@@ -150,7 +150,7 @@ export async function createPayment(input: CreatePaymentInput) {
       return { payment, created: true };
     });
   } catch (error) {
-    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+    if (isPrismaCode(error, 'P2002')) {
       const raced = await db.payment.findUnique({
         where: {
           tenantId_idempotencyKey: {

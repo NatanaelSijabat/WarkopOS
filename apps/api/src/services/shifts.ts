@@ -1,4 +1,4 @@
-import { Prisma } from '@prisma/client';
+import { isPrismaCode } from '../lib/prisma-errors';
 import { audit } from '../audit';
 import { db, type Tx } from '../db';
 import { computeBillTotals } from '../lib/billing-core';
@@ -49,7 +49,7 @@ export async function openShift(input: ActorContext & { openingCash: number; rol
         },
       });
     } catch (error) {
-      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+      if (isPrismaCode(error, 'P2002')) {
         throw conflict('A shift is already open');
       }
       throw error;
