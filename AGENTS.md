@@ -42,3 +42,12 @@ Read `docs/00-product-status.md`, `docs/01-core-prompt.md`, and the relevant pro
 - Cash remains supported.
 - The system must handle 24-hour operations and shift handovers.
 - Reports must distinguish revenue, collected payments, outstanding balances, voids, and refunds.
+
+## Operational memory — confirmed during validation
+
+- **Static QRIS is already printed and pasted on the tables.** Do **not** generate or render a QR code on the customer web page, and do **not** expose the QRIS payload on public order-status responses. The customer pays by scanning the printed table QRIS with their own QRIS app; the cashier still verifies manually. Only cashiers need the QRIS instructions/payload in the staff UI.
+- A generated-QR prototype on the customer status page was implemented and then explicitly rejected by the operator; do not reintroduce it without a new, explicit request.
+- Local manual testing on this machine uses web port **3300** and API port **8787**. Port 3000 is inside a Windows TCP excluded range (`2922–3021`) and Next.js cannot bind to it (`EACCES`). `next dev` on 3300 previously exhausted memory; prefer a fresh `npm run build` + `next start -p 3300` for manual sessions.
+- The API is started without `--watch` during manual sessions; restart it after backend source changes or those changes will not be visible.
+- Cashier `/bills` must render an empty state when there are no bills/shifts. It previously showed a permanent “Memuat kasir…” spinner because loading was inferred from empty data; use an explicit `loaded` flag, not data emptiness.
+- All validation stages remain local/internal only. Real owner/staff acceptance, physical Android testing, pilot authorization, production deployment, and business sign-off are still **BLOCKED** unless explicitly confirmed.

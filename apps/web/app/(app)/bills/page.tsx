@@ -38,6 +38,7 @@ export default function BillsPage() {
   const [closeResult, setCloseResult] = useState<Record<string, unknown> | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
+  const [loaded, setLoaded] = useState(false);
   const notice = useNotice();
 
   const load = useCallback(async () => {
@@ -59,8 +60,10 @@ export default function BillsPage() {
       } else {
         setBill(null);
       }
+      setLoaded(true);
     } catch (cause) {
       setError(cause);
+      setLoaded(true);
     }
   }, []);
 
@@ -162,8 +165,8 @@ export default function BillsPage() {
     }
   }
 
+  if (!loaded) return <Loading label="Memuat kasir…" />;
   if (error) return <ErrorBox error={error} onRetry={() => void load()} />;
-  if (!bill && bills.length === 0 && !shift) return <Loading label="Memuat kasir…" />;
 
   return (
     <>

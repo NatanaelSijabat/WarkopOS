@@ -655,3 +655,9 @@ Added `docs/17-user-acceptance-testing.md`, `docs/18-operational-user-guide.md`,
 
 - Real owner/staff acceptance, Android device testing, and accessibility audit remain BLOCKED/NOT TESTED.
 - No pilot or production approval is implied.
+
+---
+
+## 21. Customer-facing QRIS decision (reverted)
+
+A locally generated QRIS QR was prototyped on the customer order-status page and verified to decode to the correct payload. Following operator feedback, it was removed: the venue prints and pastes the static QRIS QR on each table. Customer status now shows order status only; payment instructions remain in the cashier workflow and the operational guide ("scan the printed QR at the table, pay, then ask cashier to verify"). No QR generator files or public payment payload exposure remain.

@@ -125,7 +125,8 @@ Anda tidak melihat harga atau total uang. Itu memang disengaja.
 3. Pilih menu, lalu gunakan **+ Tambah**, **+**, dan **−** untuk mengatur jumlah.
 4. Isi catatan jika perlu, lalu klik **Kirim pesanan**.
 5. Klik **Lihat status pesanan** untuk melihat tahap: Dikirim, Diterima, Dibuat, Siap, Tersaji.
-6. Jika perlu bantuan, klik **Panggil waiter**.
+6. QRIS statis sudah dicetak dan ditempel di meja. Pindai QR di meja dengan aplikasi QRIS, bayar sesuai tagihan, lalu beri tahu kasir untuk diverifikasi.
+7. Jika perlu bantuan, klik **Panggil waiter**.
 
 Jika QR tidak berfungsi, berarti tautan dicabut atau salah. Hubungi waiter/kasir.
 
