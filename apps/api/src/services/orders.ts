@@ -317,13 +317,3 @@ export async function changeOrderStatus(
 export async function cancelOrder(input: ActorContext & { orderId: string; reason: string }) {
   return changeOrderStatus({ ...input, to: 'CANCELLED' });
 }
-
-export async function findOrderByPublicToken(tenantId: string | null, token: string) {
-  const hash = sha256(token);
-  const order = await db.order.findUnique({
-    where: { publicOrderTokenHash: hash },
-    include: { items: true, tableSession: { include: { table: true } } },
-  });
-  if (!order || (tenantId !== null && order.tenantId !== tenantId)) return null;
-  return order;
-}

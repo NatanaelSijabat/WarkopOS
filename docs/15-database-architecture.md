@@ -10,12 +10,16 @@ PostgreSQL is the canonical database provider and the only source of versioned, 
 - Generated client output: `apps/api/prisma/generated/postgres/client/` (ignored by Git)
 - Command: `npm run db:migrate:pg`
 
-The official migration history contains:
+The official migration history contains six migrations in chronological order:
 1. `20261210000000_init` — full schema generated from the authoritative PostgreSQL schema.
 2. `20261210000001_integrity_constraints` — the three partial unique indexes verified at runtime:
    - `one_open_session_per_table` on `"TableSession"("tableId") WHERE status='OPEN'`
    - `one_open_shift_per_tenant` on `"Shift"("tenantId") WHERE status='OPEN'`
    - `one_pending_payment_per_session` on `"Payment"("tableSessionId") WHERE status='PENDING_VERIFICATION'`
+3. `20261210000002_tenant_consistency_fks` — replaces single-column parent FKs with composite `(tenantId, parentId)` FKs and adds tenant-scoped unique indexes.
+4. `20261210000003_check_constraints` — CHECK constraints for money, quantity and status allow-lists.
+5. `20261210000004_shift_templates_roster` — `ShiftTemplate`, `ShiftTemplateAssignment` and `ShiftRoster` tables, new `Shift` columns, and legacy backfill.
+6. `20261210000005_staff_display_name` — `TenantMembership.displayName`, backfill from `User.name`, and `@@unique([tenantId, displayName])`.
 
 No SQLite-specific SQL is present in the PostgreSQL migration history.
 

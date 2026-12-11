@@ -1,11 +1,9 @@
 import { beforeEach, describe, expect, it } from 'bun:test';
-import { app, authHeaders, db, json, login, reset, seed, type AuthSession, type SeedResult } from './helpers';
-
-let s: SeedResult;
+import { app, authHeaders, json, login, reset, seed, type AuthSession } from './helpers';
 
 beforeEach(async () => {
   await reset();
-  s = await seed();
+  await seed();
 });
 
 function postJson(path: string, body: unknown, session?: AuthSession) {

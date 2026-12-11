@@ -1,10 +1,21 @@
 ﻿import { afterAll, afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { assertDatabaseTargetAllowed } from '../../../scripts/db-safety.mjs';
+import { assertDisposable, parsePgUrl } from '../../../scripts/docker-pg.mjs';
 import { hashPassword, sha256 } from '../src/lib/crypto';
 import { DEFAULT_SETTINGS } from '../src/config';
 import { clearAllRateLimits } from '../src/lib/access';
 
 const enabled = process.env.WARKOP_PG_VALIDATION === '1';
 const describePG = enabled ? describe : describe.skip;
+
+// This suite deletes every row via resetPgData(). Refuse any target that is not
+// an explicitly allow-listed disposable PostgreSQL database before the Prisma
+// client and app are imported.
+if (enabled) {
+  assertDatabaseTargetAllowed('PostgreSQL validation tests');
+  const credential = parsePgUrl(process.env.DATABASE_URL ?? '');
+  assertDisposable(credential.database);
+}
 
 const { db } = await import('../src/db');
 const { app } = await import('../src/index');
@@ -61,9 +72,13 @@ async function seedPgData() {
   const cashier = await db.user.create({ data: { email: `pg-cashier-${Date.now()}@test.local`, name: 'PG Cashier', passwordHash } });
   await db.tenantMembership.createMany({
     data: [
-      { tenantId, userId: owner.id, role: 'OWNER' },
-      { tenantId, userId: cashier.id, role: 'CASHIER' },
+      { tenantId, userId: owner.id, displayName: 'PG Owner', role: 'OWNER' },
+      { tenantId, userId: cashier.id, displayName: 'PG Cashier', role: 'CASHIER' },
     ],
+  });
+  // Payments require an OPEN shift per tenant (services/payments.ts).
+  await db.shift.create({
+    data: { tenantId, cashierUserId: cashier.id, openedByUserId: owner.id, status: 'OPEN', openingCash: 0 },
   });
   const table = await db.diningTable.create({
     data: { tenantId, tableNumber: '01', displayName: 'PG Meja 01', publicTokenHash: sha256(TABLE_TOKEN) },
@@ -88,6 +103,10 @@ async function seedSecondTenant() {
   });
   await db.tenantMembership.create({
     data: { tenantId: tenant.id, userId: owner.id, role: 'OWNER' },
+  });
+  // Tenant B payments likewise require its own OPEN shift.
+  await db.shift.create({
+    data: { tenantId: tenant.id, cashierUserId: owner.id, openedByUserId: owner.id, status: 'OPEN', openingCash: 0 },
   });
   await db.diningTable.create({
     data: {
@@ -474,6 +493,9 @@ describePG('PostgreSQL runtime validation', () => {
     ]);
     expect(sessions.filter((r) => r.status === 'fulfilled').length).toBe(1);
     expect(sessions.filter((r) => r.status === 'rejected').length).toBe(1);
+    // The fixture seeds one OPEN shift; remove it so this test exercises the
+    // partial unique index from a clean slate (one winner, one rejection).
+    await db.shift.deleteMany({ where: { tenantId } });
     const shifts = await Promise.allSettled([
       db.shift.create({ data: { tenantId, cashierUserId: 'pg-cashier', status: 'OPEN', openingCash: 0 } }),
       db.shift.create({ data: { tenantId, cashierUserId: 'pg-cashier', status: 'OPEN', openingCash: 0 } }),
