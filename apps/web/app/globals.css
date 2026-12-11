@@ -35,3 +35,23 @@ body {
 
 @keyframes fade-up { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 .animate-in { animation: fade-up .25s ease-out both; }
+
+/* Print only the table QR card (rendered on the admin QR Meja page). */
+@media print {
+  body:has(.qr-print-card) * { visibility: hidden; }
+  body:has(.qr-print-card) .qr-print-card,
+  body:has(.qr-print-card) .qr-print-card * { visibility: visible; }
+  .qr-print-card {
+    position: fixed;
+    top: 20mm;
+    left: 20mm;
+    width: 90mm;
+    color: #000;
+    text-align: center;
+  }
+  .qr-print-kicker { margin: 0; font-size: 11pt; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
+  .qr-print-table { margin: 4mm 0 1mm; font-size: 26pt; font-weight: 800; line-height: 1.1; }
+  .qr-print-number { margin: 0 0 6mm; font-size: 13pt; font-weight: 600; }
+  .qr-print-img { display: block; width: 62mm; height: 62mm; margin: 0 auto; }
+  .qr-print-note { margin-top: 5mm; font-size: 10pt; line-height: 1.4; }
+}

@@ -1,5 +1,6 @@
 'use client';
 
+import QRCode from 'qrcode';
 import { useCallback, useEffect, useState } from 'react';
 import { api, dateTime, post, type AdminTable } from '@/lib/api';
 import { EmptyState, ErrorBox, Loading, Notice, PageHeader, StatusBadge, useNotice } from '@/components/ui';
@@ -8,7 +9,8 @@ export default function AdminTablesPage() {
   const [tables, setTables] = useState<AdminTable[]>([]);
   const [number, setNumber] = useState('');
   const [displayName, setDisplayName] = useState('');
-  const [newToken, setNewToken] = useState<{ table: string; token: string } | null>(null);
+  const [newToken, setNewToken] = useState<{ table: string; number: string; token: string } | null>(null);
+  const [qrDataUrl, setQrDataUrl] = useState('');
   const [error, setError] = useState<unknown>(null);
   const [loading, setLoading] = useState(true);
   const notice = useNotice();
@@ -30,6 +32,25 @@ export default function AdminTablesPage() {
     void load();
   }, [load]);
 
+  useEffect(() => {
+    if (!newToken) {
+      setQrDataUrl('');
+      return;
+    }
+    let active = true;
+    const url = `${window.location.origin}/t/${newToken.token}`;
+    QRCode.toDataURL(url, { width: 640, margin: 2, errorCorrectionLevel: 'M' })
+      .then((dataUrl) => {
+        if (active) setQrDataUrl(dataUrl);
+      })
+      .catch(() => {
+        if (active) setQrDataUrl('');
+      });
+    return () => {
+      active = false;
+    };
+  }, [newToken]);
+
   async function create(e: React.FormEvent) {
     e.preventDefault();
     try {
@@ -37,7 +58,7 @@ export default function AdminTablesPage() {
         tableNumber: number,
         displayName,
       });
-      setNewToken({ table: data.table.displayName, token: data.publicToken });
+      setNewToken({ table: data.table.displayName, number: data.table.tableNumber, token: data.publicToken });
       setNumber('');
       setDisplayName('');
       notice.ok('Meja dibuat. Simpan tautan QR sekarang.');
@@ -51,7 +72,7 @@ export default function AdminTablesPage() {
     try {
       const data = await post<{ publicToken: string }>(`/owner/tables/${id}/rotate-token`, {});
       const table = tables.find((item) => item.id === id);
-      setNewToken({ table: table?.displayName ?? 'Meja', token: data.publicToken });
+      setNewToken({ table: table?.displayName ?? 'Meja', number: table?.tableNumber ?? '', token: data.publicToken });
       notice.ok('Token QR diperbarui');
       await load();
     } catch (cause) {
@@ -76,28 +97,55 @@ export default function AdminTablesPage() {
     <>
       <PageHeader title="QR Meja" subtitle="Kelola meja dan token QR publik. Token hanya ditampilkan sekali." />
       {newToken && (
-        <div className="card mb-5 border-emerald-200 bg-emerald-50/60 p-5">
-          <p className="text-sm font-bold">Tautan QR untuk {newToken.table}</p>
-          <div className="mt-2 flex flex-wrap gap-2">
-            <code className="min-w-0 flex-1 break-all rounded-lg bg-white p-2 text-xs ring-1 ring-emerald-200">
-              {typeof window !== 'undefined' ? `${window.location.origin}/t/${newToken.token}` : newToken.token}
-            </code>
-            <button
-              className="btn-secondary !py-1.5 !text-xs"
-              onClick={async () => {
-                try {
-                  await navigator.clipboard.writeText(`${window.location.origin}/t/${newToken.token}`);
-                  notice.ok('Tautan disalin');
-                } catch {
-                  notice.fail(new Error('Gagal menyalin tautan. Salin manual dari kotak di atas.'));
-                }
-              }}
-            >
-              Salin
-            </button>
+        <>
+          <div className="card mb-5 border-emerald-200 bg-emerald-50/60 p-5">
+            <div className="flex flex-wrap gap-4">
+              {qrDataUrl && (
+                <img
+                  src={qrDataUrl}
+                  alt={`QR Meja ${newToken.table}`}
+                  className="h-36 w-36 shrink-0 rounded-lg bg-white p-2 ring-1 ring-emerald-200"
+                />
+              )}
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-bold">QR untuk {newToken.table}</p>
+                <div className="mt-2 flex flex-wrap gap-2">
+                  <code className="min-w-0 flex-1 break-all rounded-lg bg-white p-2 text-xs ring-1 ring-emerald-200">
+                    {typeof window !== 'undefined' ? `${window.location.origin}/t/${newToken.token}` : newToken.token}
+                  </code>
+                  <button
+                    className="btn-secondary !py-1.5 !text-xs"
+                    onClick={async () => {
+                      try {
+                        await navigator.clipboard.writeText(`${window.location.origin}/t/${newToken.token}`);
+                        notice.ok('Tautan disalin');
+                      } catch {
+                        notice.fail(new Error('Gagal menyalin tautan. Salin manual dari kotak di atas.'));
+                      }
+                    }}
+                  >
+                    Salin
+                  </button>
+                  <button className="btn-primary !py-1.5 !text-xs" disabled={!qrDataUrl} onClick={() => window.print()}>
+                    Cetak QR
+                  </button>
+                </div>
+                <p className="mt-2 text-xs text-emerald-800">
+                  Cetak QR ini lalu tempel di meja. Token hanya dapat dilihat sekarang; setelah ditutup, gunakan Putar token untuk membuat QR baru.
+                </p>
+              </div>
+            </div>
           </div>
-          <p className="mt-2 text-xs text-emerald-800">Simpan tautan ini sekarang; token tidak dapat dilihat lagi setelah ditutup.</p>
-        </div>
+          {qrDataUrl && (
+            <div className="qr-print-card hidden print:block">
+              <p className="qr-print-kicker">Pindai untuk melihat menu &amp; pesan</p>
+              <p className="qr-print-table">{newToken.table}</p>
+              {newToken.number && <p className="qr-print-number">Meja No. {newToken.number}</p>}
+              <img src={qrDataUrl} alt="" className="qr-print-img" />
+              <p className="qr-print-note">Arahkan kamera HP ke QR ini, lalu tunjukkan nomor pesanan di layar kepada waiter/kasir.</p>
+            </div>
+          )}
+        </>
       )}
       <div className="grid gap-6 lg:grid-cols-[1fr_300px]">
         <div className="card overflow-hidden">
