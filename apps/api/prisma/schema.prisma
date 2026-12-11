@@ -33,6 +33,9 @@ model Tenant {
   orderItems             OrderItem[]
   payments               Payment[]
   shifts                 Shift[]
+  shiftTemplates         ShiftTemplate[]
+  shiftTemplateAssignments ShiftTemplateAssignment[]
+  shiftRosters           ShiftRoster[]
   auditLogs              AuditLog[]
   waiterCalls            WaiterCall[]
 }
@@ -216,23 +219,81 @@ model Payment {
 }
 
 model Shift {
-  id            String    @id @default(cuid())
-  tenantId      String
-  cashierUserId String
-  status        String    @default("OPEN") // OPEN | CLOSED
-  openedAt      DateTime  @default(now())
-  openingCash   Int       @default(0)
-  closedAt      DateTime?
-  closingCash   Int?
-  expectedCash  Int?
-  variance      Int?
-  notes         String?
-  // JSON snapshot of reconciliation at close.
-  summary       String?
-  tenant        Tenant    @relation(fields: [tenantId], references: [id])
+  id              String    @id @default(cuid())
+  tenantId        String
+  // Cashier responsible for the cash drawer (PIC). Other staff are in ShiftRoster.
+  cashierUserId   String
+  templateId      String?
+  businessDate    String? // YYYY-MM-DD in tenant business date
+  // Owner who opened/closed the shift. Empty string only for backfilled legacy rows.
+  openedByUserId  String    @default("")
+  closedByUserId  String?
+  status          String    @default("OPEN") // OPEN | CLOSED
+  openedAt        DateTime  @default(now())
+  openingCash     Int       @default(0)
+  closedAt        DateTime?
+  closingCash     Int?
+  expectedCash    Int?
+  variance        Int?
+  notes           String?
+  // JSON snapshot of reconciliation at close (cash/qris sales, unsettled bills, roster).
+  summary         String?
+  tenant          Tenant    @relation(fields: [tenantId], references: [id])
+  template        ShiftTemplate? @relation(fields: [templateId], references: [id])
+  roster          ShiftRoster[]
 
+  @@unique([tenantId, id])
   @@index([tenantId, status])
   @@index([tenantId, openedAt])
+}
+
+model ShiftTemplate {
+  id           String   @id @default(cuid())
+  tenantId     String
+  name         String
+  // Minutes from local midnight; endMinute < startMinute means an overnight shift.
+  startMinute  Int
+  endMinute    Int
+  // Bitmask 0=Sunday … 6=Saturday; 127 means every day.
+  daysMask     Int      @default(127)
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+  tenant       Tenant   @relation(fields: [tenantId], references: [id])
+  assignments  ShiftTemplateAssignment[]
+  shifts       Shift[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, name])
+  @@index([tenantId])
+}
+
+model ShiftTemplateAssignment {
+  id           String   @id @default(cuid())
+  tenantId     String
+  templateId   String
+  userId       String
+  roleSnapshot String
+  createdAt    DateTime @default(now())
+  tenant       Tenant   @relation(fields: [tenantId], references: [id])
+  template     ShiftTemplate @relation(fields: [tenantId, templateId], references: [tenantId, id], onDelete: Cascade)
+
+  @@unique([templateId, userId])
+  @@index([tenantId])
+}
+
+model ShiftRoster {
+  id           String   @id @default(cuid())
+  tenantId     String
+  shiftId      String
+  userId       String
+  roleSnapshot String
+  createdAt    DateTime @default(now())
+  tenant       Tenant   @relation(fields: [tenantId], references: [id])
+  shift        Shift    @relation(fields: [tenantId, shiftId], references: [tenantId, id], onDelete: Cascade)
+
+  @@unique([shiftId, userId])
+  @@index([tenantId])
 }
 
 model AuditLog {

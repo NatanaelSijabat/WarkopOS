@@ -454,10 +454,11 @@ describe('H-3 / M-5 / M-6 — concurrency controls', () => {
   });
 
   it('allows only one OPEN shift under concurrent opens', async () => {
-    const cashier = await login('a-cashier@test.local');
+    const owner = await login('a-owner@test.local');
+    await db.shift.deleteMany({ where: { tenantId: s.tenantA } });
     const results = await Promise.all([
-      postJson('/api/cashier/shifts/open', { openingCash: 0 }, cashier),
-      postJson('/api/cashier/shifts/open', { openingCash: 0 }, cashier),
+      postJson('/api/cashier/shifts/open', { openingCash: 0, cashierUserId: s.cashierA }, owner),
+      postJson('/api/cashier/shifts/open', { openingCash: 0, cashierUserId: s.cashierA }, owner),
     ]);
     expect(results.map((r) => r.status).sort()).toEqual([201, 409]);
     expect(await db.shift.count({ where: { tenantId: s.tenantA, status: 'OPEN' } })).toBe(1);
@@ -648,14 +649,15 @@ describe('H-4 — tenant timezone', () => {
 
 describe('FR-09 / FR-11 — shifts, reports, historical prices', () => {
   it('flags unsettled bills on shift close', async () => {
-    const cashier = await login('a-cashier@test.local');
-    await postJson('/api/cashier/shifts/open', { openingCash: 100000 }, cashier);
+    const owner = await login('a-owner@test.local');
+    await db.shift.deleteMany({ where: { tenantId: s.tenantA } });
+    await postJson('/api/cashier/shifts/open', { openingCash: 100000, cashierUserId: s.cashierA }, owner);
     await placeOrder('test-order-shift-01');
-    const response = await postJson('/api/cashier/shifts/open', { openingCash: 100000 }, cashier);
+    const response = await postJson('/api/cashier/shifts/open', { openingCash: 100000, cashierUserId: s.cashierA }, owner);
     expect(response.status).toBe(409);
 
     const shifts = await db.shift.findMany({ where: { tenantId: s.tenantA } });
-    const closed = await postJson(`/api/cashier/shifts/${shifts[0]!.id}/close`, { closingCash: 100000 }, cashier);
+    const closed = await postJson(`/api/cashier/shifts/${shifts[0]!.id}/close`, { closingCash: 100000 }, owner);
     expect(closed.status).toBe(200);
     const body = await json<{
       shift: { expectedCash: number; variance: number };

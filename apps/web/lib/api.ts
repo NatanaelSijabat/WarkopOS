@@ -241,9 +241,29 @@ export interface Category {
   items: MenuItem[];
 }
 
+export interface ShiftRosterEntry {
+  userId: string;
+  roleSnapshot: string;
+}
+
+export interface ShiftTemplate {
+  id: string;
+  name: string;
+  startMinute: number;
+  endMinute: number;
+  daysMask: number;
+  isActive: boolean;
+  assignments: ShiftRosterEntry[];
+}
+
 export interface Shift {
   id: string;
+  tenantId: string;
   cashierUserId: string;
+  templateId: string | null;
+  businessDate: string | null;
+  openedByUserId: string;
+  closedByUserId: string | null;
   status: string;
   openedAt: string;
   openingCash: number;
@@ -251,5 +271,7 @@ export interface Shift {
   closingCash: number | null;
   expectedCash: number | null;
   variance: number | null;
+  roster: ShiftRosterEntry[];
+  template: ShiftTemplate | null;
   summary: string | null;
 }

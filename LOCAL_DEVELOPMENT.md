@@ -63,6 +63,7 @@ npm run db:verify     # checks that all three integrity indexes exist
 
 - Existing local DBs created with `db push`: `npm run db:generate` → `npm run db:push` → optional `npm run db:seed`.
 - Fresh DBs using canonical Prisma migrations: `npm run db:generate` → `npm run db:migrate` → optional `npm run db:seed`.
+- Shift model (`20261210000004_shift_templates_roster`): owner-only open/close, one OPEN shift per tenant, a cashier PIC for the drawer, a roster of all staff, and shift templates for work hours. New payments are rejected while no shift is open; seed helpers create an active shift so the integration suite works.
 - Tenant composite FKs (`20261210000002_tenant_consistency_fks` in both histories) require child rows to reference same-tenant parents. Existing `db push` SQLite DBs have no migration history: run once `node scripts/prisma-safe.mjs db push --schema apps/api/prisma/schema.prisma --accept-data-loss` followed by `npm run db:push`, or recreate the disposable database. The disposable `test.db` can simply be removed and recreated by `npm test`.
 - Money/status CHECK-equivalent rules (`20261210000003_check_constraints` in both histories) are enforced by real CHECK constraints on PostgreSQL and by BEFORE INSERT/UPDATE triggers on SQLite (`scripts/check-triggers.sql`, applied by `db:push`/`npm test` through `db-constraints.mjs`).
 - Each history has its own `migration_lock.toml` matching its provider (`sqlite` / `postgresql`); never mix histories.

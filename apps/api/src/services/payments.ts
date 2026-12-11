@@ -68,6 +68,11 @@ export async function createPayment(input: CreatePaymentInput) {
       // Canonical order: session lock first, then re-read all dependent rows.
       await lockSessionForUpdate(tx, input.tenantId, input.sessionId, 'createPayment');
 
+      const activeShift = await tx.shift.findFirst({
+        where: { tenantId: input.tenantId, status: 'OPEN' },
+      });
+      if (!activeShift) throw conflict('No active shift; ask the owner to open one');
+
       const duplicate = await tx.payment.findUnique({
         where: {
           tenantId_idempotencyKey: {

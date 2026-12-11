@@ -22,6 +22,7 @@ const NAV: NavItem[] = [
   { href: '/admin/tables', label: 'QR Meja', icon: '▣', roles: ['OWNER', 'MANAGER'] },
   { href: '/reports', label: 'Laporan', icon: '↗', roles: ['OWNER', 'MANAGER'] },
   { href: '/staff', label: 'Staf', icon: '♙', roles: ['OWNER'] },
+  { href: '/shifts', label: 'Jadwal Shift', icon: '◷', roles: ['OWNER'] },
   { href: '/settings', label: 'Pengaturan', icon: '⚙', roles: ['OWNER', 'MANAGER'] },
   { href: '/audit', label: 'Riwayat', icon: '◷', roles: ['OWNER', 'MANAGER'] },
 ];

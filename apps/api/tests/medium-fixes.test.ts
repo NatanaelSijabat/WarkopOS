@@ -134,14 +134,19 @@ describe('MEDIUM: cancellation reason', () => {
 
 describe('MEDIUM: concurrent shift close', () => {
   it('allows exactly one close to succeed and writes one audit row', async () => {
-    const cashier = await login('a-cashier@test.local');
-    const opened = await postJson('/api/cashier/shifts/open', { openingCash: 100000 }, cashier);
+    const owner = await login('a-owner@test.local');
+    await db.shift.deleteMany({ where: { tenantId: s.tenantA } });
+    const opened = await postJson(
+      '/api/cashier/shifts/open',
+      { openingCash: 100000, cashierUserId: s.cashierA },
+      owner,
+    );
     expect(opened.status).toBe(201);
     const shift = (await json<{ shift: { id: string } }>(opened)).shift;
 
     const results = await Promise.all([
-      postJson(`/api/cashier/shifts/${shift.id}/close`, { closingCash: 100000 }, cashier),
-      postJson(`/api/cashier/shifts/${shift.id}/close`, { closingCash: 99000 }, cashier),
+      postJson(`/api/cashier/shifts/${shift.id}/close`, { closingCash: 100000 }, owner),
+      postJson(`/api/cashier/shifts/${shift.id}/close`, { closingCash: 99000 }, owner),
     ]);
     const statuses = results.map((result) => result.status).sort((a, b) => a - b);
     expect(statuses.filter((status) => status === 200)).toHaveLength(1);

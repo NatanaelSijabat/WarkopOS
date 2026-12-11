@@ -44,7 +44,7 @@ Peran:
 - **Owner**: mengatur menu, meja, staf, laporan, pengaturan.
 - **Waiter**: membuat dan mengelola pesanan, melihat meja.
 - **Dapur/Barista**: melihat antrean pesanan dan mengubah status memasak. Tidak melihat uang/harga.
-- **Kasir**: melihat bill, menerima pembayaran, membuka/menutup shift.
+- **Kasir**: melihat bill dan menerima pembayaran. Kasir tidak dapat membuka atau menutup shift.
 
 ### Laporan
 
@@ -86,10 +86,12 @@ Anda tidak melihat harga atau total uang. Itu memang disengaja.
 
 ## Kasir
 
-### Membuka shift
+### Membuka shift (owner)
 
-1. Klik **Kasir & Bill**.
-2. Jika belum ada shift, isi **Kas awal** lalu klik **Buka shift**.
+1. Owner membuat jadwal di menu **Jadwal Shift**: nama shift, jam mulai/selesai, hari kerja, dan daftar staf yang bertugas.
+2. Klik **Kasir & Bill**. Jika belum ada shift, owner memilih **Kasir PIC** penanggung jawab laci, **Jadwal shift**, mengisi **Kas awal**, lalu klik **Buka shift**.
+3. Jika shift dibuka di luar jam jadwal, sistem memberi peringatan tetapi tetap mengizinkan.
+4. Seluruh staf yang ditugaskan pada jadwal tercatat dalam roster shift. Pembayaran baru ditolak selama belum ada shift aktif.
 
 ### Membaca bill
 
@@ -113,7 +115,7 @@ Anda tidak melihat harga atau total uang. Itu memang disengaja.
 ### Menutup sesi dan shift
 
 1. Setelah sisa nol, klik **Tutup sesi & meja**.
-2. Untuk menutupshift, isi **Uang di laci** lalu klik **Tutup shift**.
+2. Untuk menutup shift, owner mengisi **Uang di laci** lalu klik **Tutup shift**. Kasir tidak memiliki tombol ini.
 3. Sistem menampilkan kas awal, total tunai, QRIS, kas yang diharapkan, dan selisih. Selisih nol berarti cocok.
 
 ---

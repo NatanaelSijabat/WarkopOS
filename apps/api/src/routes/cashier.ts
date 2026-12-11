@@ -141,14 +141,21 @@ cashierRoutes.get('/shifts', async (c) => {
 });
 
 cashierRoutes.post('/shifts/open', async (c) => {
-  requireRole(c, ['OWNER', 'MANAGER', 'CASHIER']);
+  requireRole(c, ['OWNER']);
   const body = await jsonBody(c, shiftOpenSchema);
-  const shift = await openShift({ ...actor(c), openingCash: body.openingCash });
-  return c.json({ shift }, 201);
+  const result = await openShift({
+    ...actor(c),
+    openingCash: body.openingCash,
+    cashierUserId: body.cashierUserId,
+    templateId: body.templateId,
+    rosterUserIds: body.rosterUserIds,
+    notes: body.notes,
+  });
+  return c.json(result, 201);
 });
 
 cashierRoutes.post('/shifts/:id/close', async (c) => {
-  requireRole(c, ['OWNER', 'MANAGER', 'CASHIER']);
+  requireRole(c, ['OWNER']);
   const body = await jsonBody(c, shiftCloseSchema);
   const result = await closeShift({
     ...actor(c),

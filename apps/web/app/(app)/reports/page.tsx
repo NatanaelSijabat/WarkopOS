@@ -30,6 +30,11 @@ interface ShiftReport {
     status: string;
     openedAt: string;
     closedAt: string | null;
+    businessDate: string | null;
+    cashierUserId: string;
+    openedByUserId: string;
+    template: { name: string } | null;
+    roster: Array<{ userId: string; roleSnapshot: string }>;
     openingCash: number;
     expectedCash: number | null;
     closingCash: number | null;
@@ -130,13 +135,14 @@ export default function ReportsPage() {
             {shifts.length === 0 ? <EmptyState title="Belum ada shift" /> : (
               <table className="w-full text-left text-sm">
                 <thead className="bg-slate-50 text-xs uppercase text-muted">
-                  <tr><th className="p-3">Dibuka</th><th className="p-3">Status</th><th className="p-3">Kas awal</th><th className="p-3">Expected</th><th className="p-3">Aktual</th><th className="p-3">Selisih</th></tr>
+                  <tr><th className="p-3">Tanggal</th><th className="p-3">Shift</th><th className="p-3">Staf</th><th className="p-3">Kas awal</th><th className="p-3">Expected</th><th className="p-3">Aktual</th><th className="p-3">Selisih</th></tr>
                 </thead>
                 <tbody>
                   {shifts.map((shift) => (
                     <tr key={shift.id} className="table-row">
-                      <td className="p-3">{dateTime(shift.openedAt)}</td>
-                      <td className="p-3">{shift.status}</td>
+                      <td className="p-3">{shift.businessDate ?? dateTime(shift.openedAt)}</td>
+                      <td className="p-3">{shift.template?.name ?? 'Manual'}</td>
+                      <td className="p-3 text-xs">{shift.roster.length} staf · {shift.roster.map((entry) => entry.roleSnapshot).join(', ')}</td>
                       <td className="p-3">{rupiah(shift.openingCash)}</td>
                       <td className="p-3">{rupiah(shift.expectedCash ?? 0)}</td>
                       <td className="p-3">{rupiah(shift.closingCash ?? 0)}</td>

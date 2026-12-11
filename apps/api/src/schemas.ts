@@ -51,7 +51,27 @@ export const verifySchema = z.object({
   idempotencyKey: idempotencySchema.optional(),
 });
 
-export const shiftOpenSchema = z.object({ openingCash: z.number().int().min(0) });
+export const shiftAssignmentSchema = z.object({
+  userId: idSchema,
+  roleSnapshot: z.enum(ROLES),
+});
+export const shiftTemplateSchema = z.object({
+  name: z.string().trim().min(1).max(80),
+  startMinute: z.number().int().min(0).max(1439),
+  endMinute: z.number().int().min(0).max(1439),
+  daysMask: z.number().int().min(0).max(127).optional(),
+  isActive: z.boolean().optional(),
+  assignments: z.array(shiftAssignmentSchema).max(100).optional(),
+});
+export const shiftTemplateUpdateSchema = shiftTemplateSchema.partial();
+
+export const shiftOpenSchema = z.object({
+  openingCash: z.number().int().min(0),
+  cashierUserId: idSchema,
+  templateId: idSchema.optional(),
+  rosterUserIds: z.array(idSchema).max(100).optional(),
+  notes: z.string().max(500).optional(),
+});
 export const shiftCloseSchema = z.object({
   closingCash: z.number().int().min(0),
   notes: z.string().max(500).optional(),

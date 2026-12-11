@@ -45,6 +45,16 @@ try {
     const item = await db.menuItem.create({
       data: { tenantId: row.id, categoryId: category.id, name: `${name} Kopi Susu`, price: 12000 },
     });
+    await db.shift.create({
+      data: {
+        tenantId: row.id,
+        cashierUserId: users.cashier.id,
+        openedByUserId: users.owner.id,
+        openingCash: 0,
+        status: 'OPEN',
+        businessDate: '2026-01-01',
+      },
+    });
     return { row, users, table, item };
   }
 

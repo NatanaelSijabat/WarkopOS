@@ -678,3 +678,13 @@ A full-project audit (backend, frontend, database/scripts) produced HIGH/MEDIUM/
 Verification recorded during the waves: HIGH — typecheck/test/build pass (53 pass). MEDIUM — typecheck/test/build pass (59 pass, new `medium-fixes.test.ts`). Composite FK — both schemas validate; fresh SQLite `migrate deploy` (3 migrations) + `db-verify` pass; typecheck/test/build pass (61 pass, new `composite-fk-tenant.test.ts` proving cross-tenant FK rejection and `?tenant=` switching).
 
 Limitations carried forward: the PostgreSQL concurrency suite was skipped in the SQLite `npm test` runs (17 skip) and the new PostgreSQL migration was not deployed to a live container in these waves; browser E2E and manual frontend click-through were not re-run; existing local SQLite databases created with `db push` need the one-time `--accept-data-loss` push documented in `LOCAL_DEVELOPMENT.md`; Database CHECK-equivalent constraints (SQLite triggers + PostgreSQL CHECK constraints, migration `20261210000003_check_constraints`) were added in the follow-up wave. Pilot/production approval remains BLOCKED.
+
+---
+
+## 23. Owner-managed shift scheduling (2026-12-11)
+
+Implemented from the approved decisions: only OWNER may open/close shifts; one OPEN shift per tenant; one cashier PIC is responsible for the drawer while every staff member on duty is recorded in a roster snapshot; payments are rejected while no shift is open; owner-defined shift templates (work hours, days, staff) may be exceeded with a warning.
+
+Changes: new `ShiftTemplate`, `ShiftTemplateAssignment`, `ShiftRoster` models plus Shift columns (`templateId`, `businessDate`, `openedByUserId`, `closedByUserId`) with migration `20261210000004_shift_templates_roster` in both SQLite and PostgreSQL histories (including legacy backfill and restoration of the partial index/triggers dropped by the SQLite table recreation). Backend enforces owner-only guards in `services/shifts.ts` and `routes/{owner,cashier}.ts`, active-shift guard in `services/payments.ts`, and audit records `SHIFT_TEMPLATE_CREATED/UPDATED`, `SHIFT_OPENED` (with roster snapshot), `SHIFT_CLOSED` (with expected cash/variance/unsettled bills). Frontend adds `/shifts` (Jadwal Shift), owner-only shift controls on `/bills`, payment buttons disabled without a shift, and roster/template columns in shift history.
+
+Local data was backed up to OS temp, `dev.db` was reset and re-seeded, so the demo table tokens are valid again. Verification: fresh SQLite `migrate deploy` (5 migrations) + `db-verify` pass; `npm run typecheck` pass; `npm test` **67 pass, 17 skip, 0 fail** (new `shift-management.test.ts`); `npm run build` pass (16 routes). PostgreSQL runtime and browser E2E were not re-run in this wave; pilot/production approval remains BLOCKED.

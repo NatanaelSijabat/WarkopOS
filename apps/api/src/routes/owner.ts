@@ -15,11 +15,13 @@ import {
   menuItemUpdateSchema,
   reportQuerySchema,
   settingsSchema,
+  shiftTemplateSchema,
+  shiftTemplateUpdateSchema,
   tableSchema,
   tableUpdateSchema,
 } from '../schemas';
 import { menuPerformanceReport, reconciliationReport, salesReport } from '../services/reports';
-import { listShifts } from '../services/shifts';
+import { listShiftTemplates, listShifts, upsertShiftTemplate } from '../services/shifts';
 
 export const ownerRoutes = new Hono<AppEnv>();
 
@@ -446,6 +448,54 @@ ownerRoutes.patch('/settings', async (c) => {
     businessDayCutoffHour: updated.businessDayCutoffHour,
     ...parseSettings(updated.settings),
   });
+});
+
+// ---- Shift templates ----
+ownerRoutes.get('/shift-templates', async (c) => {
+  requireRole(c, ['OWNER']);
+  return c.json({ templates: await listShiftTemplates(tenant(c)) });
+});
+
+ownerRoutes.post('/shift-templates', async (c) => {
+  requireRole(c, ['OWNER']);
+  const body = await jsonBody(c, shiftTemplateSchema);
+  const template = await upsertShiftTemplate({
+    tenantId: tenant(c),
+    actorUserId: c.get('userId'),
+    actorLabel: c.get('actorLabel'),
+    role: c.get('role'),
+    requestId: c.get('requestId'),
+    ...body,
+  });
+  return c.json({ template }, 201);
+});
+
+ownerRoutes.patch('/shift-templates/:id', async (c) => {
+  requireRole(c, ['OWNER']);
+  const body = await jsonBody(c, shiftTemplateUpdateSchema);
+  const current = await db.shiftTemplate.findFirst({
+    where: { id: c.req.param('id'), tenantId: tenant(c) },
+    include: { assignments: true },
+  });
+  if (!current) throw notFound('Shift template not found');
+  const template = await upsertShiftTemplate({
+    tenantId: tenant(c),
+    actorUserId: c.get('userId'),
+    actorLabel: c.get('actorLabel'),
+    role: c.get('role'),
+    requestId: c.get('requestId'),
+    templateId: current.id,
+    name: body.name ?? current.name,
+    startMinute: body.startMinute ?? current.startMinute,
+    endMinute: body.endMinute ?? current.endMinute,
+    daysMask: body.daysMask ?? current.daysMask,
+    isActive: body.isActive ?? current.isActive,
+    assignments: body.assignments ?? current.assignments.map((item) => ({
+      userId: item.userId,
+      roleSnapshot: item.roleSnapshot as (typeof ROLES)[number],
+    })),
+  });
+  return c.json({ template });
 });
 
 // ---- Reports and audit ----

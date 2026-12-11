@@ -43,6 +43,9 @@ export async function reset() {
   await db.menuItem.deleteMany();
   await db.menuCategory.deleteMany();
   await db.diningTable.deleteMany();
+  await db.shiftRoster.deleteMany();
+  await db.shiftTemplateAssignment.deleteMany();
+  await db.shiftTemplate.deleteMany();
   await db.shift.deleteMany();
   await db.authSession.deleteMany();
   await db.tenantMembership.deleteMany();
@@ -73,6 +76,8 @@ export interface SeedResult {
   unavailableA: string;
   tableA: string;
   tableB: string;
+  cashierA: string;
+  ownerA: string;
 }
 
 export async function seed(): Promise<SeedResult> {
@@ -94,6 +99,27 @@ export async function seed(): Promise<SeedResult> {
       { tenantId: a.id, userId: users[3]!.id, role: 'KITCHEN' },
       { tenantId: b.id, userId: users[4]!.id, role: 'OWNER' },
     ],
+  });
+  // Financial tests assume an active shift exists; shift-specific tests clear it first.
+  await db.shift.create({
+    data: {
+      tenantId: a.id,
+      cashierUserId: users[1]!.id,
+      openedByUserId: users[0]!.id,
+      openingCash: 0,
+      status: 'OPEN',
+      businessDate: '2026-01-01',
+    },
+  });
+  await db.shift.create({
+    data: {
+      tenantId: b.id,
+      cashierUserId: users[4]!.id,
+      openedByUserId: users[4]!.id,
+      openingCash: 0,
+      status: 'OPEN',
+      businessDate: '2026-01-01',
+    },
   });
   const tableA = await db.diningTable.create({
     data: { tenantId: a.id, tableNumber: '01', displayName: 'Meja 01', publicTokenHash: sha256(TOKENS.tableA) },
@@ -120,6 +146,8 @@ export async function seed(): Promise<SeedResult> {
     unavailableA: unavailableA.id,
     tableA: tableA.id,
     tableB: tableB.id,
+    cashierA: users[1]!.id,
+    ownerA: users[0]!.id,
   };
 }
 

@@ -8,7 +8,9 @@ import {
   post,
   rupiah,
   type Bill,
+  type Me,
   type Shift,
+  type ShiftTemplate,
 } from '@/lib/api';
 import { EmptyState, ErrorBox, Loading, Notice, PageHeader, StatusBadge, useNotice } from '@/components/ui';
 
@@ -25,12 +27,23 @@ interface QrisInfo {
   staticPayload: string;
   instructions: string;
 }
+interface CashierMember {
+  userId: string;
+  name: string;
+  role: string;
+  status: string;
+}
 
 export default function BillsPage() {
   const [bills, setBills] = useState<BillSummary[]>([]);
   const [bill, setBill] = useState<Bill | null>(null);
   const [shift, setShift] = useState<Shift | null>(null);
   const [qris, setQris] = useState<QrisInfo | null>(null);
+  const [me, setMe] = useState<Me | null>(null);
+  const [templates, setTemplates] = useState<ShiftTemplate[]>([]);
+  const [members, setMembers] = useState<CashierMember[]>([]);
+  const [cashierUserId, setCashierUserId] = useState('');
+  const [templateId, setTemplateId] = useState('');
   const [tendered, setTendered] = useState('');
   const [openingCash, setOpeningCash] = useState('0');
   const [closingCash, setClosingCash] = useState('0');
@@ -44,6 +57,8 @@ export default function BillsPage() {
 
   const load = useCallback(async (preserveSessionId?: string) => {
     try {
+      const meData = await api<Me>('/auth/me');
+      setMe(meData);
       const [billData, shiftData, qrisData] = await Promise.all([
         api<{ bills: BillSummary[] }>('/cashier/bills'),
         api<{ shift: Shift | null }>('/cashier/shifts/current'),
@@ -52,6 +67,16 @@ export default function BillsPage() {
       setBills(billData.bills);
       setShift(shiftData.shift);
       setQris(qrisData);
+      if (meData.role === 'OWNER') {
+        const [templateData, memberData] = await Promise.all([
+          api<{ templates: ShiftTemplate[] }>('/owner/shift-templates'),
+          api<{ members: CashierMember[] }>('/owner/members'),
+        ]);
+        setTemplates(templateData.templates.filter((item) => item.isActive));
+        setMembers(memberData.members.filter((item) => item.status === 'ACTIVE'));
+        setCashierUserId((current) => current || memberData.members.find((item) => item.role === 'CASHIER' && item.status === 'ACTIVE')?.userId || '');
+        setTemplateId((current) => current || templateData.templates.find((item) => item.isActive)?.id || '');
+      }
       setError(null);
       const requested = new URLSearchParams(window.location.search).get('session');
       const target =
@@ -148,9 +173,17 @@ export default function BillsPage() {
   }
 
   async function openShift() {
+    if (!cashierUserId) {
+      notice.fail(new Error('Pilih kasir penanggung jawab laci terlebih dahulu.'));
+      return;
+    }
     try {
-      await post('/cashier/shifts/open', { openingCash: Number(openingCash) });
-      notice.ok('Shift dibuka');
+      const result = await post<{ warning: string | null }>('/cashier/shifts/open', {
+        openingCash: Number(openingCash),
+        cashierUserId,
+        ...(templateId ? { templateId } : {}),
+      });
+      notice.ok(result.warning ? `Shift dibuka. ${result.warning}` : 'Shift dibuka');
       await load();
     } catch (cause) {
       notice.fail(cause);
@@ -187,31 +220,58 @@ export default function BillsPage() {
           <div>
             <h2 className="font-bold">Shift kasir</h2>
             <p className="text-xs text-muted">
-              {shift ? `Dibuka ${dateTime(shift.openedAt)}` : 'Belum ada shift aktif'}
+              {shift
+                ? `${shift.businessDate ?? ''} · PIC: ${members.find((item) => item.userId === shift.cashierUserId)?.name ?? shift.cashierUserId.slice(0, 8)} · ${shift.template?.name ?? 'Manual'} · ${shift.roster.length} staf`
+                : 'Belum ada shift aktif'}
             </p>
+            {!shift && (
+              <p className="mt-1 text-xs text-amber-700">Pembayaran baru tidak dapat dicatat sampai owner membuka shift.</p>
+            )}
           </div>
           {shift ? <StatusBadge status="OPEN" /> : <span className="badge bg-slate-100 text-muted">Tidak aktif</span>}
         </div>
-        {shift ? (
-          <div className="mt-4 flex flex-wrap items-end gap-3">
-            <div className="w-40">
-              <label className="label">Uang di laci</label>
-              <input className="input" type="number" min="0" value={closingCash} onChange={(e) => setClosingCash(e.target.value)} />
+        {me?.role === 'OWNER' ? (
+          shift ? (
+            <div className="mt-4 flex flex-wrap items-end gap-3">
+              <div className="w-40">
+                <label className="label">Uang di laci</label>
+                <input className="input" type="number" min="0" value={closingCash} onChange={(e) => setClosingCash(e.target.value)} />
+              </div>
+              <div className="min-w-56 flex-1">
+                <label className="label">Catatan</label>
+                <input className="input" value={closeNotes} onChange={(e) => setCloseNotes(e.target.value)} />
+              </div>
+              <button className="btn-secondary" disabled={busy} onClick={() => void closeShift()}>Tutup shift</button>
             </div>
-            <div className="min-w-56 flex-1">
-              <label className="label">Catatan</label>
-              <input className="input" value={closeNotes} onChange={(e) => setCloseNotes(e.target.value)} />
+          ) : (
+            <div className="mt-4 flex flex-wrap items-end gap-3">
+              <div className="w-44">
+                <label className="label">Kas awal (Rp)</label>
+                <input className="input" type="number" min="0" value={openingCash} onChange={(e) => setOpeningCash(e.target.value)} />
+              </div>
+              <div className="w-52">
+                <label className="label">Kasir PIC</label>
+                <select className="input" value={cashierUserId} onChange={(e) => setCashierUserId(e.target.value)}>
+                  <option value="">Pilih kasir</option>
+                  {members.filter((item) => item.role === 'CASHIER').map((item) => (
+                    <option key={item.userId} value={item.userId}>{item.name}</option>
+                  ))}
+                </select>
+              </div>
+              <div className="w-52">
+                <label className="label">Jadwal shift</label>
+                <select className="input" value={templateId} onChange={(e) => setTemplateId(e.target.value)}>
+                  <option value="">Tanpa jadwal</option>
+                  {templates.map((item) => (
+                    <option key={item.id} value={item.id}>{item.name}</option>
+                  ))}
+                </select>
+              </div>
+              <button className="btn-primary" onClick={() => void openShift()}>Buka shift</button>
             </div>
-            <button className="btn-secondary" disabled={busy} onClick={() => void closeShift()}>Tutup shift</button>
-          </div>
+          )
         ) : (
-          <div className="mt-4 flex flex-wrap items-end gap-3">
-            <div className="w-48">
-              <label className="label">Kas awal (Rp)</label>
-              <input className="input" type="number" min="0" value={openingCash} onChange={(e) => setOpeningCash(e.target.value)} />
-            </div>
-            <button className="btn-primary" onClick={() => void openShift()}>Buka shift</button>
-          </div>
+          <p className="mt-3 text-xs text-muted">Hanya owner yang dapat membuka dan menutup shift.</p>
         )}
         {closeResult !== null && (
           <pre className="mt-4 overflow-auto rounded-xl bg-slate-50 p-3 text-xs text-muted">
@@ -316,7 +376,7 @@ export default function BillsPage() {
                     <label className="label mt-3">Uang diterima</label>
                     <input className="input" type="number" min={bill.balance} value={tendered} onChange={(e) => setTendered(e.target.value)} />
                     <p className="mt-2 text-xs text-muted">Kembalian: {rupiah(Math.max(0, Number(tendered) - bill.balance))}</p>
-                    <button className="btn-primary mt-3 w-full !py-2 !text-xs" disabled={busy} onClick={() => void record('CASH')}>
+                    <button className="btn-primary mt-3 w-full !py-2 !text-xs" disabled={busy || !shift} onClick={() => void record('CASH')}>
                       Catat pembayaran
                     </button>
                   </div>
@@ -331,7 +391,7 @@ export default function BillsPage() {
                     <p className="mt-2 text-[11px] font-semibold text-amber-800">
                       Bill tetap unpaid sampai kasir memverifikasi via aplikasi merchant.
                     </p>
-                    <button className="btn-secondary mt-3 w-full !py-2 !text-xs" disabled={busy} onClick={() => void record('QRIS_STATIC')}>
+                    <button className="btn-secondary mt-3 w-full !py-2 !text-xs" disabled={busy || !shift} onClick={() => void record('QRIS_STATIC')}>
                       Buat tagihan QRIS
                     </button>
                   </div>
