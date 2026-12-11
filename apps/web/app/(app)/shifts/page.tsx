@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { api, patch, post, type ShiftTemplate } from '@/lib/api';
-import { EmptyState, ErrorBox, Loading, Notice, PageHeader, useNotice } from '@/components/ui';
+import { EmptyState, ErrorBox, Loading, Notice, PageHeader, Pagination, useNotice, usePaged } from '@/components/ui';
 
 interface Member {
   id: string;
@@ -16,6 +16,12 @@ interface Member {
 const DAY_LABELS = ['Min', 'Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab'];
 // Owner bukan "staf bertugas" — owner yang mengatur shift, bukan yang ditugaskan.
 const ASSIGNABLE_ROLES = ['MANAGER', 'WAITER', 'KITCHEN', 'CASHIER'];
+const ROLE_LABELS: Record<string, string> = {
+  MANAGER: 'Manajer',
+  WAITER: 'Waiter',
+  KITCHEN: 'Dapur / Barista',
+  CASHIER: 'Kasir',
+};
 
 function toTime(minute: number): string {
   const h = Math.floor(minute / 60);
@@ -125,6 +131,8 @@ export default function ShiftsPage() {
     }
   }
 
+  const paged = usePaged(templates, 10);
+
   if (error) return <ErrorBox error={error} onRetry={() => void load()} />;
   if (loading) return <Loading label="Memuat jadwal shift…" />;
 
@@ -136,41 +144,48 @@ export default function ShiftsPage() {
           {templates.length === 0 ? (
             <EmptyState title="Belum ada jadwal" hint="Buat template shift pertama di sebelah kanan." />
           ) : (
-            <table className="w-full text-left text-sm">
-              <thead className="bg-slate-50 text-xs uppercase text-muted">
-                <tr><th className="p-3">Shift</th><th className="p-3">Jam</th><th className="p-3">Hari</th><th className="p-3">Staf</th><th className="p-3">Aksi</th></tr>
-              </thead>
-              <tbody>
-                {templates.map((template) => (
-                  <tr key={template.id} className="table-row">
-                    <td className="p-3">
-                      <p className="font-semibold">{template.name}</p>
-                      {!template.isActive && <span className="text-xs text-rose-600">Nonaktif</span>}
-                    </td>
-                    <td className="p-3">{toTime(template.startMinute)} – {toTime(template.endMinute)}</td>
-                    <td className="p-3 text-xs">
-                      {DAY_LABELS.map((label, index) => (template.daysMask & (1 << index)) !== 0 ? `${label} ` : '')}
-                    </td>
-                    <td className="p-3 text-xs">
-                      {template.assignments.length === 0
-                        ? '—'
-                        : template.assignments.map((assignment) => {
-                            const member = members.find((item) => item.userId === assignment.userId);
-                            return `${member?.name ?? assignment.userId} (${assignment.roleSnapshot})`;
-                          }).join(', ')}
-                    </td>
-                    <td className="p-3">
-                      <div className="flex flex-wrap gap-1">
-                        <button className="btn-secondary !px-2 !py-1 !text-[11px]" onClick={() => edit(template)}>Ubah</button>
-                        <button className="btn-ghost !px-2 !py-1 !text-[11px]" onClick={() => void toggle(template)}>
-                          {template.isActive ? 'Nonaktifkan' : 'Aktifkan'}
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+            <>
+              <div className="overflow-x-auto">
+              <table className="w-full text-left text-sm">
+                <thead className="bg-slate-50 text-xs uppercase text-muted">
+                  <tr><th className="p-3">Shift</th><th className="p-3">Jam</th><th className="p-3">Hari</th><th className="p-3">Staf</th><th className="p-3">Aksi</th></tr>
+                </thead>
+                <tbody>
+                  {paged.pageItems.map((template) => {
+                    const staffLabel = template.assignments.map((assignment) => {
+                      const member = members.find((item) => item.userId === assignment.userId);
+                      return `${member?.name ?? assignment.userId} (${assignment.roleSnapshot})`;
+                    }).join(', ');
+                    return (
+                      <tr key={template.id} className="table-row">
+                        <td className="p-3">
+                          <p className="font-semibold">{template.name}</p>
+                          {!template.isActive && <span className="text-xs text-rose-600">Nonaktif</span>}
+                        </td>
+                        <td className="p-3">{toTime(template.startMinute)} – {toTime(template.endMinute)}</td>
+                        <td className="p-3 text-xs">
+                          {DAY_LABELS.map((label, index) => (template.daysMask & (1 << index)) !== 0 ? `${label} ` : '')}
+                        </td>
+                        <td className="max-w-48 truncate p-3 text-xs" title={staffLabel || undefined}>
+                          {staffLabel || '—'}
+                          {template.assignments.length > 3 && <span className="ml-1 text-muted">+{template.assignments.length - 3}</span>}
+                        </td>
+                        <td className="p-3">
+                          <div className="flex flex-wrap gap-1">
+                            <button className="btn-secondary !px-2 !py-1 !text-[11px]" onClick={() => edit(template)}>Ubah</button>
+                            <button className="btn-ghost !px-2 !py-1 !text-[11px]" onClick={() => void toggle(template)}>
+                              {template.isActive ? 'Nonaktifkan' : 'Aktifkan'}
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+              </div>
+              <Pagination page={paged.page} setPage={paged.setPage} totalPages={paged.totalPages} total={paged.total} start={paged.start} pageSize={10} />
+            </>
           )}
         </div>
 
@@ -206,27 +221,45 @@ export default function ShiftsPage() {
             </div>
           </div>
           <div>
-            <span className="label">Staf bertugas</span>
-            <div className="max-h-52 space-y-1 overflow-auto rounded-xl border border-line p-2">
-              {members.length === 0 && <p className="text-xs text-muted">Belum ada staf aktif.</p>}
-              {members.map((member) => (
-                <label key={member.id} className="flex items-center gap-2 rounded-lg px-2 py-1 text-xs hover:bg-slate-50">
-                  <input
-                    type="checkbox"
-                    checked={selected.includes(member.userId)}
-                    onChange={(event) =>
-                      setSelected((current) =>
-                        event.target.checked
-                          ? [...current, member.userId]
-                          : current.filter((userId) => userId !== member.userId),
-                      )
-                    }
-                  />
-                  <span>{member.name}</span>
-                  <span className="text-muted">· {member.role}</span>
-                </label>
-              ))}
+            <div className="flex items-center justify-between">
+              <span className="label">Staf bertugas</span>
+              <span className="text-[11px] text-muted">{selected.length} dipilih</span>
             </div>
+            <div className="max-h-60 space-y-2 overflow-auto rounded-xl border border-line p-2">
+              {members.length === 0 && <p className="text-xs text-muted">Belum ada staf aktif.</p>}
+              {ASSIGNABLE_ROLES.map((role) => {
+                const group = members.filter((member) => member.role === role);
+                if (group.length === 0) return null;
+                const chosen = group.filter((member) => selected.includes(member.userId)).length;
+                return (
+                  <details key={role} className="rounded-lg border border-line">
+                    <summary className="cursor-pointer list-none px-2 py-1.5 text-xs font-semibold text-ink hover:bg-slate-50">
+                      {ROLE_LABELS[role] ?? role}
+                      <span className="ml-1 font-normal text-muted">({group.length}{chosen > 0 ? ` · ${chosen} dipilih` : ''})</span>
+                    </summary>
+                    <div className="space-y-1 border-t border-line px-2 py-1.5">
+                      {group.map((member) => (
+                        <label key={member.id} className="flex items-center gap-2 rounded-lg px-1 py-1 text-xs hover:bg-slate-50">
+                          <input
+                            type="checkbox"
+                            checked={selected.includes(member.userId)}
+                            onChange={(event) =>
+                              setSelected((current) =>
+                                event.target.checked
+                                  ? [...current, member.userId]
+                                  : current.filter((userId) => userId !== member.userId),
+                              )
+                            }
+                          />
+                          <span className="truncate">{member.name}</span>
+                        </label>
+                      ))}
+                    </div>
+                  </details>
+                );
+              })}
+            </div>
+            <p className="mt-1 text-[11px] text-muted">Grup per peran; buka grup untuk memilih staf. Owner tidak termasuk staf bertugas.</p>
           </div>
           <p className="text-[11px] text-muted">Jam selesai lebih kecil dari jam mulai berarti shift lewat tengah malam.</p>
           <button className="btn-primary w-full !py-2 !text-xs" disabled={saving}>

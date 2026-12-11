@@ -12,7 +12,7 @@ import {
   type Shift,
   type ShiftTemplate,
 } from '@/lib/api';
-import { EmptyState, ErrorBox, Loading, Notice, PageHeader, StatusBadge, useNotice } from '@/components/ui';
+import { EmptyState, ErrorBox, Loading, Notice, PageHeader, Pagination, StatusBadge, useNotice, usePaged } from '@/components/ui';
 
 interface BillSummary {
   sessionId: string;
@@ -208,6 +208,8 @@ export default function BillsPage() {
     }
   }
 
+  const pagedBills = usePaged(bills, 12);
+
   if (!loaded) return <Loading label="Memuat kasir…" />;
   if (error) return <ErrorBox error={error} onRetry={() => void load()} />;
 
@@ -286,7 +288,7 @@ export default function BillsPage() {
           {bills.length === 0 ? (
             <EmptyState title="Belum ada bill" hint="Bill muncul saat pelanggan/waiter membuat pesanan." />
           ) : (
-            bills.map((item) => (
+            pagedBills.pageItems.map((item) => (
               <button
                 key={item.sessionId}
                 onClick={() => void selectBill(item.sessionId)}
@@ -301,6 +303,16 @@ export default function BillsPage() {
                 <p className="mt-1 text-[11px] text-muted">{dateTime(item.openedAt)}</p>
               </button>
             ))
+          )}
+          {bills.length > 0 && (
+            <Pagination
+              page={pagedBills.page}
+              setPage={pagedBills.setPage}
+              totalPages={pagedBills.totalPages}
+              total={pagedBills.total}
+              start={pagedBills.start}
+              pageSize={12}
+            />
           )}
         </div>
 

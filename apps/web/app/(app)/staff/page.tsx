@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { api, patch, post } from '@/lib/api';
-import { EmptyState, ErrorBox, Loading, Notice, PageHeader, StatusBadge, useNotice } from '@/components/ui';
+import { EmptyState, ErrorBox, Loading, Notice, PageHeader, Pagination, StatusBadge, useNotice, usePaged } from '@/components/ui';
 
 interface Member {
   id: string;
@@ -60,6 +60,8 @@ export default function StaffPage() {
     }
   }
 
+  const paged = usePaged(members, 15);
+
   if (error) return <ErrorBox error={error} onRetry={() => void load()} />;
   if (loading) return <Loading label="Memuat staf…" />;
 
@@ -69,12 +71,14 @@ export default function StaffPage() {
       <div className="grid gap-6 lg:grid-cols-[1fr_320px]">
         <section className="card overflow-hidden">
           {members.length === 0 ? <EmptyState title="Belum ada staf" /> : (
+            <>
+            <div className="overflow-x-auto">
             <table className="w-full text-left text-sm">
               <thead className="bg-slate-50 text-xs uppercase text-muted">
                 <tr><th className="p-3">Nama</th><th className="p-3">Peran</th><th className="p-3">Status</th><th className="p-3">Aksi</th></tr>
               </thead>
               <tbody>
-                {members.map((member) => (
+                {paged.pageItems.map((member) => (
                   <tr key={member.id} className="table-row">
                     <td className="p-3"><p className="font-semibold">{member.name}</p><p className="text-xs text-muted">{member.email}</p></td>
                     <td className="p-3">
@@ -99,6 +103,16 @@ export default function StaffPage() {
                 ))}
               </tbody>
             </table>
+            </div>
+            <Pagination
+              page={paged.page}
+              setPage={paged.setPage}
+              totalPages={paged.totalPages}
+              total={paged.total}
+              start={paged.start}
+              pageSize={15}
+            />
+            </>
           )}
         </section>
         <form className="card h-fit space-y-3 p-5" onSubmit={add}>

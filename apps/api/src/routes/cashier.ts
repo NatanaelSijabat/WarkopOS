@@ -1,8 +1,9 @@
 import { Hono, type Context } from 'hono';
 import { z } from 'zod';
 import { db } from '../db';
+import { beforeCursor, decodeCursor, paginate } from '../lib/pagination';
 import { jsonBody, query, requireRole, type AppEnv } from '../http';
-import { paymentSchema, shiftCloseSchema, shiftOpenSchema, verifySchema } from '../schemas';
+import { paginationSchema, paymentSchema, shiftCloseSchema, shiftOpenSchema, verifySchema } from '../schemas';
 import { getBill } from '../services/billing';
 import { closeSession, createPayment, qrisInstructions, rejectPayment, verifyPayment } from '../services/payments';
 import { closeShift, currentShift, listShifts, openShift } from '../services/shifts';
@@ -97,18 +98,26 @@ cashierRoutes.post('/payments/:id/reject', async (c) => {
 
 cashierRoutes.get('/payments', async (c) => {
   requireRole(c, ['OWNER', 'MANAGER', 'CASHIER']);
-  const { sessionId } = query(c, z.object({ sessionId: z.string().min(1).optional() }));
+  const { sessionId, limit, cursor } = query(
+    c,
+    z.object({ sessionId: z.string().min(1).optional(), limit: z.coerce.number().int().min(1).max(200).optional(), cursor: z.string().max(500).optional() }),
+  );
+  const pageSize = limit ?? 100;
+  const pageCursor = decodeCursor(cursor);
   const payments = await db.payment.findMany({
     where: {
       tenantId: c.get('tenantId'),
       ...(sessionId ? { tableSessionId: sessionId } : {}),
+      ...beforeCursor(pageCursor, 'createdAt'),
     },
     include: { tableSession: { include: { table: true } } },
-    orderBy: { createdAt: 'desc' },
-    take: 100,
+    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+    take: pageSize + 1,
   });
+  const paged = paginate(payments, pageSize, (p) => p.createdAt, (p) => p.id);
   return c.json({
-    payments: payments.map((p) => ({
+    nextCursor: paged.nextCursor,
+    payments: paged.items.map((p) => ({
       id: p.id,
       method: p.method,
       status: p.status,
@@ -137,7 +146,8 @@ cashierRoutes.get('/shifts/current', async (c) => {
 
 cashierRoutes.get('/shifts', async (c) => {
   requireRole(c, ['OWNER', 'MANAGER', 'CASHIER']);
-  return c.json({ shifts: await listShifts(c.get('tenantId')) });
+  const { limit, cursor } = query(c, paginationSchema);
+  return c.json(await listShifts(c.get('tenantId'), { limit, cursor }));
 });
 
 cashierRoutes.post('/shifts/open', async (c) => {

@@ -11,7 +11,7 @@ import {
   type Me,
   type Order,
 } from '@/lib/api';
-import { EmptyState, ErrorBox, Loading, Notice, PageHeader, StatusBadge, useNotice } from '@/components/ui';
+import { EmptyState, ErrorBox, Loading, Notice, PageHeader, Pagination, StatusBadge, useNotice, usePaged } from '@/components/ui';
 
 interface StaffTable {
   id: string;
@@ -69,6 +69,8 @@ export default function OrdersPage() {
     if (filter === 'DONE') return ['SERVED', 'CANCELLED'].includes(order.status);
     return ['SUBMITTED', 'ACCEPTED', 'PREPARING', 'READY'].includes(order.status);
   });
+  const paged = usePaged(filter === 'ACTIVE' ? [] : visible, 20);
+  const listItems = filter === 'ACTIVE' ? visible : paged.pageItems;
   const active = orders.find((order) => order.id === selected) ?? visible[0] ?? null;
 
   async function changeStatus(order: Order, status: string) {
@@ -141,7 +143,7 @@ export default function OrdersPage() {
           {visible.length === 0 ? (
             <EmptyState title="Tidak ada pesanan" hint="Pesanan baru akan muncul otomatis setiap beberapa detik." />
           ) : (
-            visible.map((order) => (
+            listItems.map((order) => (
               <button
                 key={order.id}
                 onClick={() => setSelected(order.id)}
@@ -154,6 +156,16 @@ export default function OrdersPage() {
                 <p className="mt-1 text-xs text-muted">{order.orderNumber} · {order.items.length} item{order.total !== null ? ` · ${rupiah(order.total)}` : ''}</p>
               </button>
             ))
+          )}
+          {filter !== 'ACTIVE' && visible.length > 0 && (
+            <Pagination
+              page={paged.page}
+              setPage={paged.setPage}
+              totalPages={paged.totalPages}
+              total={paged.total}
+              start={paged.start}
+              pageSize={20}
+            />
           )}
         </div>
 

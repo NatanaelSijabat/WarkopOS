@@ -3,7 +3,7 @@
 import QRCode from 'qrcode';
 import { useCallback, useEffect, useState } from 'react';
 import { api, dateTime, post, type AdminTable } from '@/lib/api';
-import { EmptyState, ErrorBox, Loading, Notice, PageHeader, StatusBadge, useNotice } from '@/components/ui';
+import { EmptyState, ErrorBox, Loading, Notice, PageHeader, Pagination, StatusBadge, useNotice, usePaged } from '@/components/ui';
 
 export default function AdminTablesPage() {
   const [tables, setTables] = useState<AdminTable[]>([]);
@@ -90,6 +90,8 @@ export default function AdminTablesPage() {
     }
   }
 
+  const paged = usePaged(tables, 15);
+
   if (error) return <ErrorBox error={error} onRetry={() => void load()} />;
   if (loading) return <Loading label="Memuat meja…" />;
 
@@ -152,12 +154,14 @@ export default function AdminTablesPage() {
           {tables.length === 0 ? (
             <EmptyState title="Belum ada meja" hint="Tambahkan meja melalui form di samping." />
           ) : (
+            <>
+            <div className="overflow-x-auto">
             <table className="w-full text-left text-sm">
               <thead className="bg-slate-50 text-xs uppercase text-muted">
                 <tr><th className="p-3">Meja</th><th className="p-3">Status</th><th className="p-3">QR</th><th className="p-3">Aksi</th></tr>
               </thead>
               <tbody>
-                {tables.map((table) => (
+                {paged.pageItems.map((table) => (
                   <tr key={table.id} className="table-row">
                     <td className="p-3">
                       <p className="font-semibold">{table.displayName}</p>
@@ -175,6 +179,9 @@ export default function AdminTablesPage() {
                 ))}
               </tbody>
             </table>
+            </div>
+            <Pagination page={paged.page} setPage={paged.setPage} totalPages={paged.totalPages} total={paged.total} start={paged.start} pageSize={15} />
+            </>
           )}
         </div>
         <form className="card h-fit space-y-3 p-5" onSubmit={create}>

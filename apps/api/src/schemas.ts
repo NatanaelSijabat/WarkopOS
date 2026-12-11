@@ -121,7 +121,10 @@ export const settingsSchema = z.object({
 });
 
 export const reportQuerySchema = z.object({ from: dateSchema, to: dateSchema });
-export const auditQuerySchema = z.object({
+export const paginationSchema = z.object({
   limit: z.coerce.number().int().min(1).max(200).optional(),
+  cursor: z.string().max(500).optional(),
+});
+export const auditQuerySchema = paginationSchema.extend({
   action: z.string().max(80).optional(),
 });

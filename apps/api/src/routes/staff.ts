@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 import { ORDER_STATUSES } from '../config';
 import { db } from '../db';
 import { notFound } from '../lib/errors';
+import { beforeCursor, decodeCursor, paginate } from '../lib/pagination';
 import { jsonBody, query, requireRole, type AppEnv } from '../http';
 import { cancelSchema, createOrderSchema, statusChangeSchema } from '../schemas';
 import { getBill } from '../services/billing';
@@ -82,24 +83,28 @@ staffRoutes.get('/tables', async (c) => {
 
 staffRoutes.get('/orders', async (c) => {
   requireRole(c, ['OWNER', 'MANAGER', 'WAITER', 'KITCHEN']);
-  const { status, limit } = query(
+  const { status, limit, cursor } = query(
     c,
     z.object({
       status: z.enum(ORDER_STATUSES).optional(),
       limit: z.coerce.number().int().min(1).max(200).optional(),
+      cursor: z.string().max(500).optional(),
     }),
   );
+  const pageSize = limit ?? 100;
   const orders = await db.order.findMany({
     where: {
       tenantId: c.get('tenantId'),
       ...(status ? { status } : {}),
+      ...beforeCursor(decodeCursor(cursor), 'createdAt'),
     },
     include: orderInclude,
-    orderBy: { createdAt: 'desc' },
-    take: limit ?? 100,
+    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+    take: pageSize + 1,
   });
+  const paged = paginate(orders, pageSize, (order) => order.createdAt, (order) => order.id);
   const role = c.get('role');
-  const visibleOrders = orders.map((order) => serializeOrder(order, role));
+  const visibleOrders = paged.items.map((order) => serializeOrder(order, role));
   const summary = visibleOrders.reduce(
     (acc, order) => {
       const total = typeof order.total === 'number' ? order.total : 0;
@@ -111,7 +116,7 @@ staffRoutes.get('/orders', async (c) => {
     { active: 0, served: 0, cancelled: 0 },
   );
   c.header('X-Order-Financial-Summary', JSON.stringify(summary));
-  return c.json({ orders: visibleOrders, summary });
+  return c.json({ orders: visibleOrders, summary, nextCursor: paged.nextCursor });
 });
 
 staffRoutes.get('/orders/:id', async (c) => {

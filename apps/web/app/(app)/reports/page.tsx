@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { api, dateTime, rupiah, today } from '@/lib/api';
-import { EmptyState, ErrorBox, Loading, PageHeader } from '@/components/ui';
+import { CursorPagination, EmptyState, ErrorBox, Loading, PageHeader } from '@/components/ui';
 
 interface Sales {
   range: { from: string; to: string };
@@ -41,6 +41,7 @@ interface ShiftReport {
     variance: number | null;
     summary: string | null;
   }>;
+  nextCursor: string | null;
 }
 
 export default function ReportsPage() {
@@ -49,6 +50,8 @@ export default function ReportsPage() {
   const [sales, setSales] = useState<Sales | null>(null);
   const [recon, setRecon] = useState<Reconciliation | null>(null);
   const [shifts, setShifts] = useState<ShiftReport['shifts']>([]);
+  const [cursorHistory, setCursorHistory] = useState<string[]>([]);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [loading, setLoading] = useState(true);
 
@@ -56,14 +59,17 @@ export default function ReportsPage() {
     setLoading(true);
     try {
       const query = `?from=${from}&to=${to}`;
+      const cursor = cursorHistory[cursorHistory.length - 1];
+      const shiftQuery = cursor ? `?cursor=${encodeURIComponent(cursor)}` : '';
       const [salesData, reconData, shiftData] = await Promise.all([
         api<Sales>(`/owner/reports/sales${query}`),
         api<Reconciliation>('/owner/reports/reconciliation'),
-        api<ShiftReport>('/owner/reports/shifts'),
+        api<ShiftReport>(`/owner/reports/shifts${shiftQuery}`),
       ]);
       setSales(salesData);
       setRecon(reconData);
       setShifts(shiftData.shifts);
+      setNextCursor(shiftData.nextCursor);
       setError(null);
     } catch (cause) {
       setError(cause);
@@ -75,7 +81,7 @@ export default function ReportsPage() {
   useEffect(() => {
     void load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [from, to]);
+  }, [from, to, cursorHistory]);
 
   if (error) return <ErrorBox error={error} onRetry={() => void load()} />;
 
@@ -83,8 +89,8 @@ export default function ReportsPage() {
     <>
       <PageHeader title="Laporan" subtitle="Angka berdasarkan catatan transaksi, bukan pesanan yang belum dibayar." />
       <div className="card mb-6 flex flex-wrap items-end gap-3 p-4">
-        <div><label className="label">Dari</label><input className="input" type="date" value={from} onChange={(e) => setFrom(e.target.value)} /></div>
-        <div><label className="label">Sampai</label><input className="input" type="date" value={to} onChange={(e) => setTo(e.target.value)} /></div>
+        <div><label className="label">Dari</label><input className="input" type="date" value={from} onChange={(e) => { setFrom(e.target.value); setCursorHistory([]); }} /></div>
+        <div><label className="label">Sampai</label><input className="input" type="date" value={to} onChange={(e) => { setTo(e.target.value); setCursorHistory([]); }} /></div>
         <button className="btn-primary !py-2.5" onClick={() => void load()}>Muat laporan</button>
         <p className="ml-auto text-xs text-muted">Batas tanggal mengikuti timezone tenant.</p>
       </div>
@@ -133,6 +139,8 @@ export default function ReportsPage() {
           <section className="card mt-6 overflow-hidden">
             <h2 className="p-5 font-bold">Riwayat shift</h2>
             {shifts.length === 0 ? <EmptyState title="Belum ada shift" /> : (
+              <>
+              <div className="overflow-x-auto">
               <table className="w-full text-left text-sm">
                 <thead className="bg-slate-50 text-xs uppercase text-muted">
                   <tr><th className="p-3">Tanggal</th><th className="p-3">Shift</th><th className="p-3">Staf</th><th className="p-3">Kas awal</th><th className="p-3">Expected</th><th className="p-3">Aktual</th><th className="p-3">Selisih</th></tr>
@@ -153,6 +161,14 @@ export default function ReportsPage() {
                   ))}
                 </tbody>
               </table>
+              </div>
+              <CursorPagination
+                page={cursorHistory.length + 1}
+                hasNext={Boolean(nextCursor)}
+                onPrev={() => setCursorHistory((current) => current.slice(0, -1))}
+                onNext={() => { if (nextCursor) setCursorHistory((current) => [...current, nextCursor]); }}
+              />
+              </>
             )}
           </section>
         </>

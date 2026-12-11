@@ -3,6 +3,7 @@ import { ROLES, parseSettings } from '../config';
 import { audit } from '../audit';
 import { db } from '../db';
 import { hashPassword, randomToken, sha256 } from '../lib/crypto';
+import { beforeCursor, decodeCursor, paginate } from '../lib/pagination';
 import { badRequest, conflict, notFound } from '../lib/errors';
 import { businessDate, validateTimezone } from '../lib/time';
 import { jsonBody, query, requireRole, type AppEnv } from '../http';
@@ -13,6 +14,7 @@ import {
   memberUpdateSchema,
   menuItemSchema,
   menuItemUpdateSchema,
+  paginationSchema,
   reportQuerySchema,
   settingsSchema,
   shiftTemplateSchema,
@@ -511,17 +513,25 @@ ownerRoutes.get('/reports/reconciliation', async (c) => {
   return c.json(await reconciliationReport(tenant(c)));
 });
 ownerRoutes.get('/reports/shifts', async (c) => {
-  return c.json({ shifts: await listShifts(tenant(c)) });
+  const { limit, cursor } = query(c, paginationSchema);
+  return c.json(await listShifts(tenant(c), { limit, cursor }));
 });
 
 ownerRoutes.get('/audit', async (c) => {
-  const { limit, action } = query(c, auditQuerySchema);
+  const { limit, cursor, action } = query(c, auditQuerySchema);
+  const pageSize = limit ?? 100;
+  const pageCursor = decodeCursor(cursor);
   const logs = await db.auditLog.findMany({
-    where: { tenantId: tenant(c), ...(action ? { action } : {}) },
-    orderBy: { createdAt: 'desc' },
-    take: limit ?? 100,
+    where: {
+      tenantId: tenant(c),
+      ...(action ? { action } : {}),
+      ...beforeCursor(pageCursor, 'createdAt'),
+    },
+    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+    take: pageSize + 1,
   });
-  return c.json({ logs });
+  const paged = paginate(logs, pageSize, (log) => log.createdAt, (log) => log.id);
+  return c.json({ logs: paged.items, nextCursor: paged.nextCursor });
 });
 
 ownerRoutes.get('/roles', (c) => c.json({ roles: ROLES }));

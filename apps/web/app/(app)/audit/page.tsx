@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { api, dateTime } from '@/lib/api';
-import { EmptyState, ErrorBox, Loading, PageHeader } from '@/components/ui';
+import { CursorPagination, EmptyState, ErrorBox, Loading, PageHeader } from '@/components/ui';
 
 interface Log {
   id: string;
@@ -17,15 +17,22 @@ interface Log {
 
 export default function AuditPage() {
   const [logs, setLogs] = useState<Log[]>([]);
+  const [cursorHistory, setCursorHistory] = useState<string[]>([]);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    api<{ logs: Log[] }>('/owner/audit?limit=200')
-      .then((data) => setLogs(data.logs))
+    const cursor = cursorHistory[cursorHistory.length - 1];
+    const url = `/owner/audit?limit=50${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`;
+    api<{ logs: Log[]; nextCursor: string | null }>(url)
+      .then((data) => {
+        setLogs(data.logs);
+        setNextCursor(data.nextCursor);
+      })
       .catch(setError)
       .finally(() => setLoading(false));
-  }, []);
+  }, [cursorHistory]);
 
   if (error) return <ErrorBox error={error} />;
   if (loading) return <Loading label="Memuat riwayat…" />;
@@ -55,6 +62,12 @@ export default function AuditPage() {
               )}
             </details>
           ))}
+          <CursorPagination
+            page={cursorHistory.length + 1}
+            hasNext={Boolean(nextCursor)}
+            onPrev={() => setCursorHistory((current) => current.slice(0, -1))}
+            onNext={() => { if (nextCursor) setCursorHistory((current) => [...current, nextCursor]); }}
+          />
         </div>
       )}
     </>

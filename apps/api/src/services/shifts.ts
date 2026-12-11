@@ -4,6 +4,7 @@ import { ROLES, type Role } from '../config';
 import { db, type Tx } from '../db';
 import { computeBillTotals } from '../lib/billing-core';
 import { badRequest, conflict, forbidden, notFound } from '../lib/errors';
+import { beforeCursor, decodeCursor, paginate, type PageCursor } from '../lib/pagination';
 import { businessDate } from '../lib/time';
 import type { ActorContext } from './orders';
 
@@ -360,11 +361,21 @@ export async function currentShift(tenantId: string) {
   });
 }
 
-export async function listShifts(tenantId: string) {
-  return db.shift.findMany({
-    where: { tenantId },
+export async function listShifts(
+  tenantId: string,
+  options: { limit?: number; cursor?: string } = {},
+) {
+  const pageSize = options.limit ?? 100;
+  const pageCursor: PageCursor | undefined = decodeCursor(options.cursor);
+  const shifts = await db.shift.findMany({
+    where: {
+      tenantId,
+      ...beforeCursor(pageCursor, 'openedAt'),
+    },
     include: { roster: true, template: true },
-    orderBy: { openedAt: 'desc' },
-    take: 100,
+    orderBy: [{ openedAt: 'desc' }, { id: 'desc' }],
+    take: pageSize + 1,
   });
+  const paged = paginate(shifts, pageSize, (shift) => shift.openedAt, (shift) => shift.id);
+  return { shifts: paged.items, nextCursor: paged.nextCursor };
 }

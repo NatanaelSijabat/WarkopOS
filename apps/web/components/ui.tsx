@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type Dispatch, type SetStateAction } from 'react';
 import { friendlyMessage, rupiah } from '@/lib/api';
 
 const statusStyles: Record<string, string> = {
@@ -135,6 +135,97 @@ export function Notice({ notice }: { notice: ReturnType<typeof useNotice>['notic
       role="status"
     >
       {notice.text}
+    </div>
+  );
+}
+
+/** Client-side paging for lists already loaded into the browser. */
+export function usePaged<T>(items: readonly T[], pageSize = 20) {
+  const [page, setPage] = useState(1);
+  const totalPages = Math.max(1, Math.ceil(items.length / pageSize));
+  useEffect(() => {
+    if (page > totalPages) setPage(totalPages);
+  }, [page, totalPages]);
+  const start = (page - 1) * pageSize;
+  return {
+    page,
+    setPage,
+    totalPages,
+    total: items.length,
+    start,
+    pageItems: items.slice(start, start + pageSize),
+  };
+}
+
+export function Pagination({
+  page,
+  setPage,
+  totalPages,
+  total,
+  start,
+  pageSize,
+}: {
+  page: number;
+  setPage: Dispatch<SetStateAction<number>>;
+  totalPages: number;
+  total: number;
+  start: number;
+  pageSize: number;
+}) {
+  if (total === 0) return null;
+  const from = start + 1;
+  const to = Math.min(start + pageSize, total);
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line px-4 py-3 text-xs text-muted">
+      <span>Menampilkan {from}–{to} dari {total}</span>
+      <div className="flex items-center gap-1">
+        <button
+          type="button"
+          className="btn-secondary !px-2 !py-1 !text-[11px]"
+          disabled={page <= 1}
+          onClick={() => setPage((current) => current - 1)}
+        >
+          Sebelumnya
+        </button>
+        <span className="px-2">{page} / {totalPages}</span>
+        <button
+          type="button"
+          className="btn-secondary !px-2 !py-1 !text-[11px]"
+          disabled={page >= totalPages}
+          onClick={() => setPage((current) => current + 1)}
+        >
+          Berikutnya
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/** Server-side cursor paging for large, append-only datasets. */
+export function CursorPagination({
+  page,
+  totalPages,
+  hasNext,
+  onPrev,
+  onNext,
+}: {
+  page: number;
+  totalPages?: number;
+  hasNext: boolean;
+  onPrev: () => void;
+  onNext: () => void;
+}) {
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line p-3 text-xs text-muted">
+      <span>Halaman {page}{totalPages ? ` / ${totalPages}` : ''}</span>
+      <div className="flex items-center gap-1">
+        <button type="button" className="btn-secondary !px-2 !py-1 !text-[11px]" disabled={page <= 1} onClick={onPrev}>
+          Sebelumnya
+        </button>
+        <button type="button" className="btn-secondary !px-2 !py-1 !text-[11px]" disabled={!hasNext} onClick={onNext}>
+          Berikutnya
+        </button>
+      </div>
     </div>
   );
 }
