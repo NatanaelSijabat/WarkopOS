@@ -93,11 +93,11 @@ export async function seed(): Promise<SeedResult> {
   ]);
   await db.tenantMembership.createMany({
     data: [
-      { tenantId: a.id, userId: users[0]!.id, role: 'OWNER' },
-      { tenantId: a.id, userId: users[1]!.id, role: 'CASHIER' },
-      { tenantId: a.id, userId: users[2]!.id, role: 'WAITER' },
-      { tenantId: a.id, userId: users[3]!.id, role: 'KITCHEN' },
-      { tenantId: b.id, userId: users[4]!.id, role: 'OWNER' },
+      { tenantId: a.id, userId: users[0]!.id, displayName: 'Owner A', role: 'OWNER' },
+      { tenantId: a.id, userId: users[1]!.id, displayName: 'Cashier A', role: 'CASHIER' },
+      { tenantId: a.id, userId: users[2]!.id, displayName: 'Waiter A', role: 'WAITER' },
+      { tenantId: a.id, userId: users[3]!.id, displayName: 'Kitchen A', role: 'KITCHEN' },
+      { tenantId: b.id, userId: users[4]!.id, displayName: 'Owner B', role: 'OWNER' },
     ],
   });
   // Financial tests assume an active shift exists; shift-specific tests clear it first.

@@ -41,7 +41,7 @@ export default function StaffPage() {
   async function add(e: React.FormEvent) {
     e.preventDefault();
     try {
-      await post('/owner/members', { name, email, password, role });
+      await post('/owner/members', { name, displayName: name, email, password, role });
       setName(''); setEmail(''); setPassword('');
       notice.ok('Anggota ditambahkan');
       await load();
@@ -117,7 +117,7 @@ export default function StaffPage() {
         </section>
         <form className="card h-fit space-y-3 p-5" onSubmit={add}>
           <h2 className="font-bold">Tambah staf</h2>
-          <div><label className="label">Nama</label><input className="input" value={name} onChange={(e) => setName(e.target.value)} required /></div>
+          <div><label className="label">Nama staf (unik per tenant)</label><input className="input" value={name} onChange={(e) => setName(e.target.value)} required /></div>
           <div><label className="label">Email</label><input className="input" type="email" value={email} onChange={(e) => setEmail(e.target.value)} required /></div>
           <div><label className="label">Kata sandi (min. 8)</label><input className="input" type="password" minLength={8} value={password} onChange={(e) => setPassword(e.target.value)} required /></div>
           <div><label className="label">Peran</label><select className="input" value={role} onChange={(e) => setRole(e.target.value)}>{ROLES.map((value) => <option key={value}>{value}</option>)}</select></div>

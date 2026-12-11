@@ -52,16 +52,19 @@ model User {
 }
 
 model TenantMembership {
-  id        String   @id @default(cuid())
-  tenantId  String
-  userId    String
-  role      String // OWNER | MANAGER | WAITER | KITCHEN | CASHIER
+  id          String   @id @default(cuid())
+  tenantId    String
+  userId      String
+  // Nama staf unik per tenant (berbeda dengan identitas login di User).
+  displayName String   @default("")
+  role        String // OWNER | MANAGER | WAITER | KITCHEN | CASHIER
   status    String   @default("ACTIVE")
   createdAt DateTime @default(now())
   tenant    Tenant   @relation(fields: [tenantId], references: [id])
   user      User     @relation(fields: [userId], references: [id])
 
   @@unique([tenantId, userId])
+  @@unique([tenantId, displayName])
   @@index([tenantId])
   @@index([userId])
 }

@@ -49,15 +49,15 @@ async function seed() {
     const user = await upsertUser(email, name);
     await db.tenantMembership.upsert({
       where: { tenantId_userId: { tenantId: alpha.id, userId: user.id } },
-      create: { tenantId: alpha.id, userId: user.id, role },
-      update: { role, status: 'ACTIVE' },
+      create: { tenantId: alpha.id, userId: user.id, displayName: name, role },
+      update: { displayName: name, role, status: 'ACTIVE' },
     });
   }
   const betaOwner = await upsertUser('owner@kopi.demo', 'Owner B');
   await db.tenantMembership.upsert({
     where: { tenantId_userId: { tenantId: beta.id, userId: betaOwner.id } },
-    create: { tenantId: beta.id, userId: betaOwner.id, role: 'OWNER' },
-    update: { role: 'OWNER', status: 'ACTIVE' },
+    create: { tenantId: beta.id, userId: betaOwner.id, displayName: 'Owner B', role: 'OWNER' },
+    update: { displayName: 'Owner B', role: 'OWNER', status: 'ACTIVE' },
   });
 
   for (const [tenant, prefix] of [

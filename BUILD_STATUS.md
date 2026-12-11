@@ -698,3 +698,13 @@ A follow-up audit found that no page had pagination and four endpoints silently 
 Frontend adds reusable `usePaged`/`Pagination` (client-side paging for already-loaded lists) and `CursorPagination` (server-side cursor paging). Applied to staff, QR tables, shift templates, open bills, and historical order filters (client-side); audit history and shift history use server-side cursors. Wide tables are wrapped in `overflow-x-auto`; the long shift-template staff cell is truncated with a tooltip. The live ACTIVE order queue remains unpaginated so polling keeps showing new orders.
 
 Verification: `npm run typecheck` pass; `npm test` **69 pass, 17 skip, 0 fail** (new `pagination.test.ts` covers multi-page audit traversal, no overlap, clean termination, invalid cursor); `npm run build` pass (16 routes); API/web restarted and `/login`, `/audit`, `/reports` return 200. PostgreSQL runtime and real browser E2E were not re-run in this wave; pilot/production approval remains BLOCKED.
+
+---
+
+## 25. Unique staff names per tenant (2026-12-11)
+
+Confirmed decision: staff names must be unique **per tenant** (the same name is allowed in different tenants); email remains globally unique in `User`. Added `TenantMembership.displayName` with `@@unique([tenantId, displayName])` in both schemas and migration `20261210000005_staff_display_name` (SQLite table recreation + PG ALTER TABLE). The migration backfills from `User.name` and appends a short deterministic suffix to duplicate names inside a tenant. Local `dev.db` was backed up before migration; its `Dapur A` duplicate became `Dapur A-0gux`.
+
+Backend: `GET /owner/members` now returns the per-tenant `displayName`; `POST/PATCH /owner/members` validate uniqueness and return 409 with an Indonesian message; audit snapshots record `displayName`. Seed and E2E/rehearsal scripts now populate `displayName`. Frontend staff form labels the field “Nama staf (unik per tenant)” and translates the 409 message.
+
+Verification: both schemas validate; fresh SQLite migration applies; `npm run typecheck` pass; `npm test` **71 pass, 17 skip, 0 fail** (new `staff-name.test.ts` covers duplicate rejection, cross-tenant reuse, rename conflict); `npm run build` pass (16 routes). PostgreSQL runtime and pilot approval remain unchanged.

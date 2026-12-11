@@ -30,8 +30,8 @@ try {
   const ownerB = await db.user.create({ data: { name: 'Owner B', email: 'rehearsal-b@test.local', passwordHash } });
   await db.tenantMembership.createMany({
     data: [
-      { tenantId: tenantA.id, userId: ownerA.id, role: 'OWNER' },
-      { tenantId: tenantB.id, userId: ownerB.id, role: 'OWNER' },
+      { tenantId: tenantA.id, userId: ownerA.id, displayName: 'Owner A', role: 'OWNER' },
+      { tenantId: tenantB.id, userId: ownerB.id, displayName: 'Owner B', role: 'OWNER' },
     ],
   });
 

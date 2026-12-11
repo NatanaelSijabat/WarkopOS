@@ -8,6 +8,8 @@ const ERROR_TRANSLATIONS: Array<[RegExp, string]> = [
   [/cannot cancel an order with recorded/i, 'Pesanan tidak bisa dibatalkan karena sudah ada pembayaran.'],
   [/too many failed login attempts/i, 'Terlalu banyak percobaan masuk gagal. Tunggu sebentar lalu coba lagi.'],
   [/cross-origin request rejected|invalid csrf token/i, 'Sesi keamanan berakhir. Muat ulang halaman lalu coba lagi.'],
+  [/nama staf sudah digunakan/i, 'Nama staf sudah digunakan di tenant ini. Pilih nama lain.'],
+  [/user is already a member/i, 'Email ini sudah menjadi anggota tenant ini.'],
 ];
 
 export function friendlyMessage(error: unknown): string {

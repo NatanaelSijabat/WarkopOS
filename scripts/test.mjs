@@ -1,4 +1,11 @@
 import { spawnSync } from 'node:child_process';
+import { rmSync } from 'node:fs';
+
+// test.db is a disposable artifact. Recreate it so schema changes that add
+// unique constraints never collide with stale rows from a previous run.
+for (const suffix of ['', '-journal', '-wal', '-shm']) {
+  rmSync(`apps/api/prisma/test.db${suffix}`, { force: true });
+}
 
 const env = { ...process.env, DATABASE_URL: 'file:./test.db', NODE_ENV: 'test' };
 const run = (command, args) => {

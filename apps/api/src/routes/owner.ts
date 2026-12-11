@@ -333,7 +333,7 @@ ownerRoutes.get('/members', async (c) => {
     members: members.map((m) => ({
       id: m.id,
       userId: m.userId,
-      name: m.user.name,
+      name: m.displayName,
       email: m.user.email,
       role: m.role,
       status: m.status,
@@ -345,11 +345,19 @@ ownerRoutes.post('/members', async (c) => {
   requireRole(c, ['OWNER']);
   const body = await jsonBody(c, memberSchema);
   const result = await db.$transaction(async (tx) => {
+    const duplicateName = await tx.tenantMembership.findFirst({
+      where: { tenantId: tenant(c), displayName: body.displayName },
+    });
+    if (duplicateName) throw conflict('Nama staf sudah digunakan di tenant ini');
     let user = await tx.user.findUnique({ where: { email: body.email } });
     if (!user) {
       if (!body.password) throw badRequest('Password is required for a new user');
       user = await tx.user.create({
-        data: { name: body.name, email: body.email, passwordHash: await hashPassword(body.password) },
+        data: {
+          name: body.name ?? body.displayName,
+          email: body.email,
+          passwordHash: await hashPassword(body.password),
+        },
       });
     }
     const existing = await tx.tenantMembership.findUnique({
@@ -357,7 +365,7 @@ ownerRoutes.post('/members', async (c) => {
     });
     if (existing) throw conflict('User is already a member');
     const membership = await tx.tenantMembership.create({
-      data: { tenantId: tenant(c), userId: user.id, role: body.role },
+      data: { tenantId: tenant(c), userId: user.id, displayName: body.displayName, role: body.role },
     });
     await audit(tx, {
       tenantId: tenant(c),
@@ -366,7 +374,7 @@ ownerRoutes.post('/members', async (c) => {
       action: 'MEMBER_ADDED',
       entityType: 'TENANT_MEMBERSHIP',
       entityId: membership.id,
-      after: { email: body.email, role: body.role },
+      after: { email: body.email, displayName: body.displayName, role: body.role },
       requestId: c.get('requestId'),
     });
     return membership;
@@ -380,6 +388,12 @@ ownerRoutes.patch('/members/:id', async (c) => {
   const updated = await db.$transaction(async (tx) => {
     const current = await tx.tenantMembership.findFirst({ where: { id: c.req.param('id'), tenantId: tenant(c) } });
     if (!current) throw notFound('Member not found');
+    if (body.displayName && body.displayName !== current.displayName) {
+      const duplicateName = await tx.tenantMembership.findFirst({
+        where: { tenantId: tenant(c), displayName: body.displayName },
+      });
+      if (duplicateName) throw conflict('Nama staf sudah digunakan di tenant ini');
+    }
     const row = await tx.tenantMembership.update({ where: { id: current.id }, data: body });
     await audit(tx, {
       tenantId: tenant(c),
@@ -388,8 +402,8 @@ ownerRoutes.patch('/members/:id', async (c) => {
       action: 'MEMBER_UPDATED',
       entityType: 'TENANT_MEMBERSHIP',
       entityId: current.id,
-      before: { role: current.role, status: current.status },
-      after: { role: row.role, status: row.status },
+      before: { displayName: current.displayName, role: current.role, status: current.status },
+      after: { displayName: row.displayName, role: row.role, status: row.status },
       requestId: c.get('requestId'),
     });
     return row;

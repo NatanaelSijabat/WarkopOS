@@ -49,12 +49,14 @@ describe('Explicit tenant selection via ?tenant=', () => {
         {
           tenantId: s.tenantA,
           userId: user.id,
+          displayName: 'Switch User A',
           role: 'OWNER',
           createdAt: new Date('2026-01-01T00:00:00.000Z'),
         },
         {
           tenantId: s.tenantB,
           userId: user.id,
+          displayName: 'Switch User B',
           role: 'WAITER',
           createdAt: new Date('2026-01-02T00:00:00.000Z'),
         },

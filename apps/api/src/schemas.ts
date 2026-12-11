@@ -102,11 +102,13 @@ export const menuItemUpdateSchema = menuItemSchema.partial();
 
 export const memberSchema = z.object({
   email: emailSchema,
-  name: z.string().trim().min(1).max(120),
+  name: z.string().trim().min(1).max(120).optional(),
+  displayName: z.string().trim().min(1).max(120),
   password: z.string().min(8).max(200).optional(),
   role: z.enum(ROLES),
 });
 export const memberUpdateSchema = z.object({
+  displayName: z.string().trim().min(1).max(120).optional(),
   role: z.enum(ROLES).optional(),
   status: z.enum(['ACTIVE', 'INACTIVE']).optional(),
 });

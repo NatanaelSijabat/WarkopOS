@@ -30,7 +30,9 @@ try {
       const user = await db.user.create({
         data: { name: `${name} ${key}`, email: `${slug}-${key}@test.local`, passwordHash },
       });
-      await db.tenantMembership.create({ data: { tenantId: row.id, userId: user.id, role } });
+      await db.tenantMembership.create({
+        data: { tenantId: row.id, userId: user.id, displayName: `${name} ${key}`, role },
+      });
       users[key] = user;
     }
     const table = await db.diningTable.create({
