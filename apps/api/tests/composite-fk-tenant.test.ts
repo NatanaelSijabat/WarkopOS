@@ -83,3 +83,43 @@ describe('Explicit tenant selection via ?tenant=', () => {
     expect(denied.status).toBe(403);
   });
 });
+
+describe('Database CHECK-equivalent constraints', () => {
+  it('rejects negative money and invalid status values at the database level', async () => {
+    const categoryA = await db.menuCategory.findFirst({ where: { tenantId: s.tenantA } });
+    if (!categoryA) throw new Error('Tenant A category not found');
+
+    await expectRejects(() =>
+      db.menuItem.create({
+        data: { tenantId: s.tenantA, categoryId: categoryA.id, name: 'Negative Price', price: -1000 },
+      }),
+    );
+
+    const session = await db.tableSession.create({ data: { tenantId: s.tenantA, tableId: s.tableA } });
+    await expectRejects(() =>
+      db.payment.create({
+        data: {
+          tenantId: s.tenantA,
+          tableSessionId: session.id,
+          method: 'CASH',
+          status: 'BOGUS',
+          amount: 1000,
+          idempotencyKey: 'check-bogus-status',
+        },
+      }),
+    );
+
+    await expectRejects(() =>
+      db.payment.create({
+        data: {
+          tenantId: s.tenantA,
+          tableSessionId: session.id,
+          method: 'CASH',
+          status: 'PAID',
+          amount: -1000,
+          idempotencyKey: 'check-negative-amount',
+        },
+      }),
+    );
+  });
+});
