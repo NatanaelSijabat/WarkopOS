@@ -14,6 +14,8 @@ interface Member {
 }
 
 const DAY_LABELS = ['Min', 'Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab'];
+// Owner bukan "staf bertugas" — owner yang mengatur shift, bukan yang ditugaskan.
+const ASSIGNABLE_ROLES = ['MANAGER', 'WAITER', 'KITCHEN', 'CASHIER'];
 
 function toTime(minute: number): string {
   const h = Math.floor(minute / 60);
@@ -48,7 +50,11 @@ export default function ShiftsPage() {
         api<{ members: Member[] }>('/owner/members'),
       ]);
       setTemplates(templateData.templates);
-      setMembers(memberData.members.filter((member) => member.status === 'ACTIVE'));
+      setMembers(
+        memberData.members.filter(
+          (member) => member.status === 'ACTIVE' && ASSIGNABLE_ROLES.includes(member.role),
+        ),
+      );
       setError(null);
     } catch (cause) {
       setError(cause);
@@ -67,7 +73,8 @@ export default function ShiftsPage() {
     setStart(toTime(template.startMinute));
     setEnd(toTime(template.endMinute));
     setDaysMask(template.daysMask);
-    setSelected(template.assignments.map((assignment) => assignment.userId));
+    const assignableIds = new Set(members.map((member) => member.userId));
+    setSelected(template.assignments.map((assignment) => assignment.userId).filter((id) => assignableIds.has(id)));
   }
 
   function reset() {
@@ -89,10 +96,12 @@ export default function ShiftsPage() {
         endMinute: toMinute(end),
         daysMask,
         isActive: true,
-        assignments: selected.map((userId) => ({
-          userId,
-          roleSnapshot: members.find((member) => member.userId === userId)?.role ?? 'WAITER',
-        })),
+        assignments: selected
+          .map((userId) => {
+            const member = members.find((item) => item.userId === userId);
+            return member ? { userId, roleSnapshot: member.role } : null;
+          })
+          .filter((assignment): assignment is { userId: string; roleSnapshot: string } => assignment !== null),
       };
       if (editingId) await patch(`/owner/shift-templates/${editingId}`, body);
       else await post('/owner/shift-templates', body);
